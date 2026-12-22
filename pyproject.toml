@@ -1,6 +1,6 @@
 [project]
 name = "iphone-mcp"
-version = "0.2.0"
+version = "0.3.0"
 description = "MCP server that lets Claude see and drive a real iPhone over USB (iOS 17+/27) via CoreDevice"
 requires-python = ">=3.10"
 dependencies = [
