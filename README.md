@@ -1,4 +1,4 @@
-# Pane
+# Pane by Ceero
 
 <p align="center"><img src="brand/pane-wordmark.png" alt="Pane — your iPhone, on your Mac" width="560"></p>
 
