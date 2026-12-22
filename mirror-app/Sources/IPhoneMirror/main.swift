@@ -117,11 +117,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     // MARK: messages from the page
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         guard let d = m.body as? [String: Any], let cmd = d["cmd"] as? String else { return }
+        // Only our own pages may drive the shell: the loopback viewer, or the built-in splash (no host).
+        guard m.frameInfo.isMainFrame, Self.isOwnPage(m.frameInfo.request.url) else { PLog.log("blocked message from \(m.frameInfo.request.url?.host ?? "?")"); return }
         switch cmd {
         case "ready": PLog.log("page ready, reveal"); crashRestarts = 0; reveal()
+            if let t = pendingUnlockUntil { pendingUnlockUntil = nil
+                if t > Date() { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.wakeUnlock() } } }
         case "splashAction":
             switch d["id"] as? String {
-            case "settings": NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!)
+            case "settings": NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork")!)
             case "retry": restartServer()
             default: break
             }
@@ -292,8 +296,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     @objc func customizeBar() { js("customize()") }
     // Wake & Unlock: wake the phone and raise the passcode pad; with a saved passcode, ask for Touch ID meanwhile
     // and type it for the user. Without one, the user types it on the Mac keyboard as before.
+    /// Wake & Unlock asked for while the phone is not connected (asleep, off Wi-Fi): run it the moment the stream is up.
+    var pendingUnlockUntil: Date?
     @objc func wakeUnlock() {
         showWindow()
+        if !ready {
+            pendingUnlockUntil = Date().addingTimeInterval(120)
+            PLog.log("unlock requested while disconnected; will run on connect")
+            showSplash("Waiting for your iPhone", "Wake it with its side button or plug it in.\nPane unlocks it the moment it connects.")
+            return
+        }
         guard Passcode.isSaved, let viewer = url else { js("unlock()"); return }
         let group = DispatchGroup(); var authed = false
         group.enter(); web.callAsyncJavaScript("await window.__mirror.unlock(); return 1", arguments: [:], in: nil, in: .page) { _ in group.leave() }
@@ -399,10 +411,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         case "connecting": showSplash(parts.count > 1 && parts[1] == "usb" ? "Connecting over USB" : "Connecting over Wi-Fi", "")
         case "local-network-blocked":
             showSplash("Allow Pane on your network",
-                       "macOS has to let Pane find your iPhone over Wi-Fi.\nTurn Pane on under Local Network.",
+                       "macOS has to let Pane find your iPhone over Wi-Fi.\nIn Privacy & Security choose Local Network, then turn Pane on.\nAlready on? Quit Pane and open it again.",
                        action: ("settings", "Open Privacy Settings"))
         case "no-device":
-            showSplash("iPhone not found", "Unlock it and join the same Wi-Fi, or plug it in by USB.\nPane keeps looking.")
+            showSplash("iPhone not found", "It is asleep or off this Wi-Fi. Press its side button once, or plug it in.\nPane keeps looking and connects by itself.")
         default: break
         }
     }
@@ -539,6 +551,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     func applicationWillTerminate(_ n: Notification) {
         quitting = true
         if let p = server, p.isRunning { p.terminate(); p.waitUntilExit() }
+    }
+    static func isOwnPage(_ u: URL?) -> Bool {
+        guard let u = u else { return true }
+        if u.scheme == "http" || u.scheme == "https" { return u.host == "127.0.0.1" || u.host == "localhost" }
+        return u.scheme == "about" || u.scheme == "applewebdata"
+    }
+    /// The window only ever shows the loopback viewer and the splash; anything else (a stray link, a redirect) is dropped.
+    func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if Self.isOwnPage(a.request.url) { decisionHandler(.allow) } else { PLog.log("blocked navigation to \(a.request.url?.host ?? "?")"); decisionHandler(.cancel) }
     }
     func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { onLog(Data("web: \(e)\n".utf8)) }
 }

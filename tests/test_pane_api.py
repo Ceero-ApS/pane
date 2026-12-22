@@ -1,7 +1,7 @@
 """Device-free checks for the token-guarded app launcher API: `.venv/bin/python -m unittest tests.test_pane_api -v`."""
 import asyncio, json, unittest
 
-from iphone_mcp.mirror import PaneApi, user_facing
+from iphone_mcp.mirror import MirrorServer, PaneApi, loopback_host, user_facing
 
 ORIGIN = "http://127.0.0.1:5555"
 
@@ -16,7 +16,7 @@ class FakeApps:
 async def call(api, method, path, headers=None, body=None):
     r, w = await asyncio.open_connection("127.0.0.1", api.port)
     data = json.dumps(body).encode() if body is not None else b""
-    h = {"Host": "x", "Content-Length": str(len(data)), **(headers or {})}
+    h = {"Host": f"127.0.0.1:{api.port}", "Content-Length": str(len(data)), **(headers or {})}
     w.write((f"{method} {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in h.items()) + "\r\n").encode() + data)
     await w.drain()
     raw = await r.read(); w.close()
@@ -56,6 +56,30 @@ class PaneApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_preflight_needs_no_token(self):
         self.assertEqual((await call(self.api, "OPTIONS", "/launch", {"Origin": ORIGIN}))[0], 204)
+
+
+class RebindTests(unittest.IsolatedAsyncioTestCase):
+    async def test_api_refuses_rebound_host_even_with_token(self):
+        api = PaneApi(None, ORIGIN); await api.start()
+        try:
+            code, _, _ = await call(api, "GET", "/apps", {"X-Pane-Token": api.token, "Host": f"evil.com:{api.port}"})
+            self.assertEqual(code, 403)
+        finally:
+            await api.close()
+
+
+class HostGuard(unittest.TestCase):
+    def test_loopback_host(self):
+        for ok in ("127.0.0.1:5000", "localhost:80", "LOCALHOST", "[::1]:9", "127.0.0.1"):
+            self.assertTrue(loopback_host(ok), ok)
+        for bad in ("evil.com:5000", "127.0.0.1.evil.com", "localhost.evil.com:1", "", "10.0.0.5:80", "[fe80::1]:5"):
+            self.assertFalse(loopback_host(bad), bad)
+
+    def test_stream_server_refuses_rebound_host(self):
+        srv = object.__new__(MirrorServer); srv._password = None
+        self.assertIsNone(srv._refuse_request({"host": "127.0.0.1:5000"}))
+        self.assertIn(b"403", srv._refuse_request({"host": "evil.com:5000", "origin": "http://evil.com:5000"}))
+        self.assertIn(b"403", srv._refuse_request({"host": "127.0.0.1:5000", "origin": "http://evil.com"}))
 
 
 class Filter(unittest.TestCase):

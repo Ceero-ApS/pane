@@ -19,7 +19,7 @@ via pymobiledevice3. No app on the phone, no root (userspace tunnel), no WebDriv
 ## Run / register with Claude Code
 Needs to run outside any sandbox (talks to the usbmuxd socket).
 ```
-claude mcp add iphone -- uv run --python 3.12 --directory /Users/user/Documents/development/ceero/ceero-iphone-bridge iphone-mcp
+claude mcp add iphone -- uv run --python 3.12 --directory /path/to/pane iphone-mcp
 ```
 Env: `IPHONE_MCP_UDID` pick a device; `IPHONE_MCP_READONLY=1` screenshots only; `IPHONE_MCP_SHOT_WIDTH` (default 660).
 
@@ -130,3 +130,6 @@ phone, asks for Touch ID (or Apple Watch / Mac password) and types the passcode 
 - If the phone is already unlocked, Wake & Unlock swipes home and the digits land on the home screen: use it on a
   locked phone. Digits and letters only (alphanumeric codes are submitted with Return).
 - Claude never gets the passcode: the `iphone` MCP tools can't read it, and the skill still says to ask you to unlock.
+
+## License
+GPL-3.0-or-later, because it builds on pymobiledevice3 (GPL). See `LICENSE` and `NOTICE.md`.

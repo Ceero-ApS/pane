@@ -18,6 +18,7 @@ import sys
 
 import contextlib
 import json
+import hmac
 import secrets
 
 from pymobiledevice3.remote.core_device.hid_service import (
@@ -49,6 +50,11 @@ class MirrorServer(ScreenStreamServer):
     begin at the very top/bottom. A /touch body with ``"edge": "top|bottom|left|right"`` goes through
     the Indigo HID service instead, which can.
     """
+
+    def _refuse_request(self, headers):
+        if not loopback_host(headers.get("host", "")):
+            return b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        return super()._refuse_request(headers)
 
     _indigo: IndigoHIDService | None = None
     _indigo_stack: contextlib.AsyncExitStack | None = None
@@ -84,6 +90,17 @@ class MirrorServer(ScreenStreamServer):
             self._indigo = None  # reopen next time
             return 500, f"edge touch failed: {e!r}".encode()
         return 200, b"ok"
+
+
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+
+
+def loopback_host(host_header: str) -> bool:
+    """True when a Host header names this machine. A DNS-rebinding page reaches 127.0.0.1 under its own
+    name (the browser then sends Origin == Host, so an origin check alone passes), so the name must be checked."""
+    h = host_header.strip().lower()
+    name = h.split("]")[0] + "]" if h.startswith("[") else h.rsplit(":", 1)[0] if ":" in h else h
+    return name in _LOOPBACK_HOSTS
 
 
 # System placeholders the phone reports as apps but nobody launches (verified against iOS 27.2).
@@ -141,7 +158,8 @@ class PaneApi:
                     "Vary: Origin\r\n") if origin == self._origin else ""
             if method == "OPTIONS":
                 code, out = "204 No Content", b""
-            elif h.get("x-pane-token") != self.token or (origin and origin != self._origin):
+            elif (not loopback_host(h.get("host", "")) or (origin and origin != self._origin)
+                  or not hmac.compare_digest(h.get("x-pane-token", "").encode(), self.token.encode())):
                 code, out = "403 Forbidden", b"forbidden"
             elif method == "GET" and path == "/apps":
                 apps = await (await self._svc()).list_apps(
