@@ -7,7 +7,7 @@ swift build -c release
 APP="build/Pane.app"
 mkdir -p "$APP/Contents/MacOS"
 cp .build/release/IPhoneMirror "$APP/Contents/MacOS/IPhoneMirror"
-mkdir -p "$APP/Contents/Resources" && cp Resources/skin.css Resources/skin.js Resources/AppIcon.icns "$APP/Contents/Resources/"
+mkdir -p "$APP/Contents/Resources" && cp Resources/skin.css Resources/skin.js Resources/AppIcon.icns Resources/MenuBarIcon.png "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

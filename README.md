@@ -4,7 +4,7 @@
 
 **Pane** puts your iPhone on your Mac in a native window and lets Claude drive it: a live mirror with touch, keyboard, wake/unlock and Wi-Fi, plus an MCP server (`iphone-mcp`). The project folder is still `ceero-iphone-bridge`.
 
-Brand assets (icon SVG, 1024 px PNG, `.icns`, wordmark) are in `brand/`.
+Brand assets (icon SVG, 1024 px PNG, `.icns`, wordmark, menu-bar template glyph) are in `brand/`. Pane also adds a menu-bar item (Show, Wake & Unlock, Lock, Home, Screenshot, Quit).
 
 
 MCP server that lets Claude see and drive a real iPhone (USB, iOS 27) through Apple's CoreDevice services,

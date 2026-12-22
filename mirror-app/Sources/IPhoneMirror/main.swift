@@ -21,9 +21,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var url: URL?
     var ready = false
     var quitting = false
+    var statusItem: NSStatusItem!
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildMenu()
+        buildStatusItem()
         let cfg = WKWebViewConfiguration()
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.userContentController.add(self, name: "win")
@@ -258,6 +260,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let shot = vm.addItem(withTitle: "Take Screenshot", action: #selector(takeShot), keyEquivalent: "s")
         shot.keyEquivalentModifierMask = [.command, .shift]; shot.target = self
     }
+    /// Menu-bar item: a template glyph (macOS tints it for light/dark) with the actions you want without raising the window.
+    func buildStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let u = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png"), let img = NSImage(contentsOf: u) {
+            img.size = NSSize(width: 18, height: 18)   // the file is 36 px: crisp on Retina
+            img.isTemplate = true
+            statusItem.button?.image = img
+        } else {
+            statusItem.button?.title = "Pane"
+        }
+        statusItem.button?.toolTip = "Pane"
+        let menu = NSMenu()
+        for (title, sel) in [("Show Pane", #selector(showWindow)), ("Wake & Unlock iPhone", #selector(wakeUnlock)),
+                             ("Lock iPhone", #selector(lockPhone)), ("Home Screen", #selector(goHome)),
+                             ("Take Screenshot", #selector(takeShot))] {
+            menu.addItem(withTitle: title, action: sel, keyEquivalent: "").target = self
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Pane", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        statusItem.menu = menu
+    }
+    @objc func showWindow() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
     @objc func reload() { if let u = url, ready { web.load(URLRequest(url: u)) } }
     func windowWillClose(_ n: Notification) { NSApp.terminate(nil) }
     func applicationWillTerminate(_ n: Notification) {
