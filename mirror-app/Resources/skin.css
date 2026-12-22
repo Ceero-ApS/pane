@@ -96,3 +96,11 @@ html.mb-ready #mb-root { opacity:1; }
 #mb-baredit .row label { display:flex; gap:9px; align-items:center; } #mb-baredit .row span button { padding:3px 8px; margin-left:4px; }
 #mb-baredit .hide { display:flex; gap:9px; align-items:center; padding-top:6px; border-top:1px solid rgba(255,255,255,.1); }
 #mb-menu hr { border:0; border-top:1px solid rgba(255,255,255,.12); margin:5px 4px; }
+
+#mb-lockpill { position:absolute; left:50%; top:7.5%; transform:translate(-50%,-8px); z-index:9; display:flex; align-items:center; gap:7px;
+  padding:9px 15px 9px 11px; border-radius:999px; background:rgba(30,30,34,.74); -webkit-backdrop-filter:blur(22px) saturate(1.6);
+  border:1px solid rgba(255,255,255,.16); box-shadow:0 6px 22px rgba(0,0,0,.35); color:#fff; font:600 13px -apple-system,BlinkMacSystemFont,sans-serif;
+  white-space:nowrap; opacity:0; pointer-events:none; cursor:pointer; transition:opacity .25s ease, transform .25s ease, background .15s; }
+#mb-lockpill.on { opacity:1; pointer-events:auto; transform:translate(-50%,0); }
+#mb-lockpill.on:hover { background:rgba(52,52,58,.82); }
+#mb-lockpill svg { color:#6ea8ff; }

@@ -144,6 +144,17 @@
   screen.appendChild(document.getElementById('c'));
   const off = document.getElementById('offline-overlay'); if (off) screen.appendChild(off);
 
+  // Shown while the phone is locked (native reports it): one click runs Touch ID unlock, or sets it up the first time.
+  const lockPill = document.createElement('div'); lockPill.id = 'mb-lockpill'; screen.appendChild(lockPill);
+  const FP = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 11v3.2c0 2-.5 3.8-1.6 5.3"/><path d="M8.6 14.2c0 1.6-.3 3-.9 4.2"/><path d="M15.4 12.2c0 2.6-.5 4.6-1.5 6.3"/><path d="M5.6 11.6A6.4 6.4 0 0 1 12 5a6.4 6.4 0 0 1 6.4 6.6c0 1.1 0 2.1-.2 3.1"/><path d="M5.2 8.3A9 9 0 0 1 12 3c3.4 0 6.4 1.9 7.8 4.6"/></svg>';
+  window.__lock = (locked, saved) => {
+    lockPill.dataset.saved = saved ? '1' : '0';
+    lockPill.innerHTML = FP + '<span>' + (saved ? 'Unlock with Touch ID' : 'Set up Touch ID unlock') + '</span>';
+    lockPill.classList.toggle('on', !!locked);
+  };
+  lockPill.addEventListener('mousedown', (e) => e.stopPropagation());
+  lockPill.addEventListener('click', (e) => { e.stopPropagation(); native(lockPill.dataset.saved === '1' ? 'unlock' : 'setpass'); });
+
   // Touch indicator (see skin.css). Listens passively on the window so it never interferes with the viewer's own touch code.
   const dot = document.createElement('div'); dot.id = 'mb-touch';
   const NS = 'http://www.w3.org/2000/svg', trail = document.createElementNS(NS, 'svg'); trail.id = 'mb-trail';

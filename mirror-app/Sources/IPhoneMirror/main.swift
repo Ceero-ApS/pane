@@ -38,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var server: Process?
     var logTail = [String]()
     var stdoutBuf = Data()
+    var locked = false
+    /// Tell the page whether the phone is locked and whether a passcode is saved, so it can offer Touch ID unlock.
+    func pushLock() { web.evaluateJavaScript("window.__lock && window.__lock(\(locked), \(Passcode.isSaved))", completionHandler: nil) }
     var url: URL?
     var ready = false
     var quitting = false
@@ -120,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         // Only our own pages may drive the shell: the loopback viewer, or the built-in splash (no host).
         guard m.frameInfo.isMainFrame, Self.isOwnPage(m.frameInfo.request.url) else { PLog.log("blocked message from \(m.frameInfo.request.url?.host ?? "?")"); return }
         switch cmd {
-        case "ready": PLog.log("page ready, reveal"); crashRestarts = 0; reveal()
+        case "ready": PLog.log("page ready, reveal"); crashRestarts = 0; reveal(); pushLock()
             if let t = pendingUnlockUntil { pendingUnlockUntil = nil
                 if t > Date() { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.wakeUnlock() } } }
         case "splashAction":
@@ -130,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             default: break
             }
         case "unlock": wakeUnlock()
+        case "setpass": setPasscode()
         case "close": NSApp.terminate(nil)
         case "minimize": window.miniaturize(nil)
         case "pin": setOnTop(d["on"] as? Bool ?? false)
@@ -317,8 +321,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             PLog.log("passcode typed via Touch ID")
         }
     }
-    @objc func setPasscode() { if Passcode.promptAndSave() { PLog.log("passcode saved to keychain") } }
-    @objc func forgetPasscode() { Passcode.forget(); PLog.log("passcode removed from keychain") }
+    @objc func setPasscode() { if Passcode.promptAndSave() { PLog.log("passcode saved to keychain") }; pushLock() }
+    @objc func forgetPasscode() { Passcode.forget(); PLog.log("passcode removed from keychain"); pushLock() }
     @objc func lockPhone() { js("lock()") }
 
     // MARK: server process
@@ -392,6 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             let line = String(decoding: stdoutBuf[..<nl], as: UTF8.self)
             stdoutBuf.removeSubrange(...nl)
             if line.hasPrefix("MIRROR_STATE=") { onState(String(line.dropFirst(13))); continue }
+            if line.hasPrefix("MIRROR_LOCK=") { let l = line.hasSuffix("1"); DispatchQueue.main.async { self.locked = l; self.pushLock() }; continue }
             if line.hasPrefix("MIRROR_API=") {
                 let p = line.dropFirst(11).split(separator: " ")
                 if p.count == 2, let u = URL(string: String(p[0])) { apiURL = u; apiToken = String(p[1]) }

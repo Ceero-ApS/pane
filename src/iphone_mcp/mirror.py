@@ -238,6 +238,27 @@ async def pick_tunnel(udid: str | None, transport: str) -> tuple[UserspaceRsdTun
     return UserspaceRsdTunnel(serial=udid, remotepairing=True), "wifi"
 
 
+async def _watch_lock(rsd) -> None:
+    """Print ``MIRROR_LOCK=1|0`` whenever SpringBoard's lock state changes (the window offers Touch ID unlock on 1).
+
+    The notification proxy only reports a notification's state from iOS 27.2; on older phones this quietly does nothing.
+    """
+    from pymobiledevice3.services.notification_proxy import RemoteNotificationProxyService
+    last = None
+    try:
+        async with RemoteNotificationProxyService(rsd) as svc:
+            while True:
+                locked = bool(await svc.notify_get_state("com.apple.springboard.lockstate"))
+                if locked != last:
+                    last = locked
+                    print(f"MIRROR_LOCK={int(locked)}", flush=True)
+                await asyncio.sleep(1.0)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        log.info("lock state unavailable: %r", e)
+
+
 async def _exit_with_parent() -> None:
     """The native app passes its pid; if it dies without a clean quit (kill -9, crash) do not linger as an orphan."""
     import os
@@ -284,9 +305,11 @@ async def run(port: int, udid: str | None, retry_seconds: float, transport: str 
                 print(f"MIRROR_API=http://127.0.0.1:{api_port} {pane_api.token}", flush=True)  # parsed by the native window
                 print(f"MIRROR_URL=http://127.0.0.1:{port}/", flush=True)  # parsed by the native window
                 state("streaming")
+                lock_task = asyncio.create_task(_watch_lock(rsd))
                 try:
                     await server.serve()
                 finally:
+                    lock_task.cancel()
                     await pane_api.close()
         except asyncio.CancelledError:
             raise
