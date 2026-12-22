@@ -1,0 +1,79 @@
+# Pane
+
+<p align="center"><img src="brand/pane-wordmark.png" alt="Pane — your iPhone, on your Mac" width="560"></p>
+
+**Pane** puts your iPhone on your Mac in a native window and lets Claude drive it: a live mirror with touch, keyboard, wake/unlock and Wi-Fi, plus an MCP server (`iphone-mcp`). The project folder is still `ceero-iphone-bridge`.
+
+Brand assets (icon SVG, 1024 px PNG, `.icns`, wordmark) are in `brand/`.
+
+
+MCP server that lets Claude see and drive a real iPhone (USB, iOS 27) through Apple's CoreDevice services,
+via pymobiledevice3. No app on the phone, no root (userspace tunnel), no WebDriverAgent.
+
+## Prerequisites
+- Apple-silicon Mac with Xcode 27.3+, `uv`
+- iPhone: Developer Mode on, USB cable, unlocked, trusted
+- Once: mount the developer disk image (needs the cable):
+  `uvx --from "pymobiledevice3>=11.81" pymobiledevice3 mounter auto-mount --replace`
+
+## Run / register with Claude Code
+Needs to run outside any sandbox (talks to the usbmuxd socket).
+```
+claude mcp add iphone -- uv run --python 3.12 --directory /Users/user/Documents/development/ceero/ceero-iphone-bridge iphone-mcp
+```
+Env: `IPHONE_MCP_UDID` pick a device; `IPHONE_MCP_READONLY=1` screenshots only; `IPHONE_MCP_SHOT_WIDTH` (default 660).
+
+## Tools
+`screenshot`, `tap(x,y,hold_seconds)`, `swipe(x1,y1,x2,y2,duration_seconds)`, `press_button(home|lock|volume-up|volume-down|mute|siri)`,
+`type_text(text)`, `launch_app(bundle_id)`, `list_apps()`.
+Coordinates are pixels of the last screenshot image (portrait).
+
+## Measured (iPhone 17 Pro Max, iOS 27.2, USB, held session)
+screenshot ~450 ms warm (790 ms cold incl. tunnel) | tap/home/launch ~50 ms | swipe ~320 ms | type 4 chars ~2.4 s.
+
+## Known gaps
+Portrait only (HID coordinates are in the panel's native orientation; landscape untested). Typing = printable ASCII.
+Wi-Fi-only untested. Mcp pinned <2 (FastMCP API). Anything the phone shows is visible to the model: use a test device/account.
+Tests: `tests/smoke.py` (engine, latency), `tests/mcp_e2e.py` (stdio protocol + Spotlight typing).
+
+## Live mirror window (Phase 2)
+
+```bash
+mirror-app/build.sh                      # builds mirror-app/build/Pane.app (ad-hoc signed)
+open "mirror-app/build/Pane.app"
+```
+
+- The app starts `iphone-mirror` (a pymobiledevice3 `ScreenStreamServer` on loopback, with edge-gesture touch support in `src/iphone_mcp/mirror.py`) and shows its viewer in a borderless, transparent window skinned as an iPhone with floating toolbars (`mirror-app/Resources/skin.{css,js}`).
+- Startup: transparent window, then a "Starting mirror…" card, then the phone fades in once the first frame is drawn and scaled. The skin only loads on the live viewer, never on the status card.
+- Stream frames are encoder-aligned (1328×2896 for a 1320×2868 display) and carry ~25 black rows at the bottom; `skin.js` measures and crops them, and corrects tap y to match.
+- Phone geometry (skin.js `G`): body 471 x 987 pt (78.0 x 163.4 mm), screen 440 x 956 pt inset 15.5, 3.5 pt metal rail + 12 pt black glass, outlines drawn as continuous-curvature (squircle) paths, screen corner radius 62. Resize from any edge or corner; aspect stays locked (⌘0 actual size, ⌘-/⌘= step).
+- Stream padding: the encoder aligns frames to 16 px, so a 1320x2868 display arrives as 1328x2896 with black right columns and bottom rows, squeezed into the viewer canvas. The skin stretches the canvas by coded/display per axis (exact, no sampling) and maps taps back.
+- Toolbar: back/forward (edge swipes), home, notifications, control centre, Siri, Spotlight, wake & unlock (⌘U), lock (⌘L), screenshot (⇧⌘S), record, keep on top, rotate.
+- Running from an external drive triggers a one-time macOS "removable volume" prompt; click Allow.
+- Not yet verified: wake/unlock on a locked phone, Wi-Fi-only mirroring (`lockdown wifi-connections on` is already set), landscape, running mirror and MCP server together.
+
+## Wi-Fi mirroring
+
+`iphone-mirror` (and the Mirror app) pick the transport themselves: USB when a cable is attached, otherwise
+Wi-Fi through a RemotePairing tunnel found over bonjour. Force one with `--transport usb|wifi` or
+`IPHONE_MIRROR_TRANSPORT`. The log line `tunnel up over usb|wifi` says which one is in use.
+
+One-time setup, with the phone unlocked and reachable (a USB cable is the surest way):
+
+```bash
+.venv/bin/pymobiledevice3 lockdown remotepairing --pair
+```
+
+This is promptless (no Trust dialog) and writes `~/.pymobiledevice3/remote_<UDID>.plist`. The Mac and phone must
+then be on the same Wi-Fi network. Tested: Wi-Fi-only tunnel, 1320x2868 stream, buttons and wake/unlock.
+
+Wake & Unlock swipes up twice: the stream shows no frame when the display turns off, so a sleeping phone looks lit
+and the first swipe only wakes it.
+
+## Picture pulsing (motion IDR)
+
+`iphone-mirror` starts the stream with `motion_idr=False`. With it on, the server forces a keyframe about once a second whenever it thinks the screen is moving, and an animated Clock icon counts as motion. Each keyframe re-encodes the whole picture and shows as a once-a-second pulse in text edges and photos. Measured on the raw stream (changed frames out of ~36 in the text region): 26 with it on, 2 with it off. Pass `--motion-idr` (or `IPHONE_MIRROR_MOTION_IDR=1`) to bring it back; it recovers faster from the encoder's resolution collapse during fast scrolling, at the cost of the pulse.
+
+## Touch indicator
+
+Over the phone screen the Mac cursor is hidden and replaced by a translucent fingertip dot. It shrinks and brightens while the mouse button is down, and a fading trail follows the drag, so it is clear when the phone is being touched. It lives in `mirror-app/Resources/skin.js` / `skin.css` (`#mb-touch`, `#mb-trail`), listens passively on the window, and never sends or blocks input itself.

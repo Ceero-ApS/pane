@@ -1,0 +1,72 @@
+/* Phone-in-a-window look: transparent window, floating toolbars above and below, a black-bezel iPhone
+   in between. Everything lives in a 491 x 1127 design box that is scaled to the window width, so the
+   whole thing keeps real iPhone proportions at any size. */
+html, body { margin:0 !important; padding:0 !important; height:100%; overflow:hidden !important;
+  background:transparent !important; -webkit-user-select:none; user-select:none; cursor:default;
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif; }
+body > *:not(#mb-root):not(script) { display:none !important; }
+
+#mb-root { position:fixed; left:0; top:0; width:491px; height:1127px; transform-origin:0 0; }
+
+.pill { position:absolute; left:10px; width:471px; box-sizing:border-box; border-radius:22px;
+  background:rgba(34,34,36,.96); box-shadow:0 0 0 1px rgba(255,255,255,.09) inset; display:flex; align-items:center; color:rgba(255,255,255,.88); }
+#mb-top { top:8px; height:46px; padding:0 14px; gap:8px; }
+#mb-bot { top:1061px; height:58px; padding:0 10px; justify-content:space-between; border-radius:24px; }
+
+.lights { display:flex; gap:8px; }
+.lights i { width:13px; height:13px; border-radius:50%; display:block; }
+.lights i:nth-child(1){background:#ff5f57} .lights i:nth-child(2){background:#febc2e} .lights i:nth-child(3){background:#28c840}
+.lights:hover i { filter:brightness(.92); }
+#mb-top .wifi { margin-left:8px; width:17px; height:17px; stroke:#34c759; }
+#mb-top .title { font-weight:600; font-size:14px; letter-spacing:.1px; }
+#mb-top .sp { flex:1; }
+.ic { all:unset; width:34px; height:30px; border-radius:8px; display:grid; place-items:center; color:rgba(255,255,255,.62); cursor:default; position:relative; }
+.ic:hover { background:rgba(255,255,255,.12); color:#fff; }
+.ic:active { background:rgba(255,255,255,.22); }
+.ic.on { color:#ff453a; } .ic.pinned { color:#fff; }
+.ic svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+#mb-bot .ic { width:52px; height:44px; border-radius:12px; color:rgba(255,255,255,.9); }
+#mb-bot .ic svg { width:25px; height:25px; stroke-width:1.5; }
+
+#mb-menu { position:absolute; right:14px; top:58px; min-width:190px; padding:6px; border-radius:12px; display:none;
+  background:rgba(40,40,42,.97); box-shadow:0 0 0 1px rgba(255,255,255,.1) inset, 0 10px 30px rgba(0,0,0,.5); z-index:20; }
+#mb-menu.open { display:block; }
+#mb-menu div { padding:7px 10px; border-radius:7px; font-size:13px; color:#eee; }
+#mb-menu div:hover { background:#0a84ff; }
+
+/* The phone. Geometry (see skin.js): body 471 x 987, screen 440 x 956 inset 15.5, metal rail 3.5, glass border 12. The
+   body and the screen clip are squircle paths drawn from JS, so nothing here uses border-radius. */
+#mb-phone { position:absolute; left:10px; top:64px; width:471px; height:987px; z-index:2; }
+#mb-body { position:absolute; left:0; top:0; display:block; }
+#mb-screen { position:absolute; left:15.5px; top:15.5px; width:440px; height:956px; overflow:hidden; background:#000; }
+#mb-screen canvas#c, #mb-screen #offline-overlay { position:absolute !important; left:0 !important; top:0 !important; right:auto !important;
+  width:100% !important; height:100% !important; border-radius:0 !important; cursor:none !important; outline:none; display:block; max-width:none !important; max-height:none !important; }
+#mb-screen #offline-overlay { display:flex; }
+#mb-screen #offline-overlay.hidden { display:none !important; }
+
+.hwb { position:absolute; z-index:6; width:4px; border-radius:2px; background:linear-gradient(90deg,#26262a,#6a6a70); }
+.hwb:hover { background:#6b6b70; }
+.hwb.l { left:-3.5px; } .hwb.r { right:-3.5px; background:linear-gradient(270deg,#26262a,#6a6a70); }
+.hwb::after { content:""; position:absolute; inset:-6px -8px; }   /* easier to hit */
+/* Resize zones on every edge and corner of the design box (the window keeps the phone's aspect). */
+.rz { position:absolute; z-index:1; }
+.rz.n { left:14px; right:14px; top:0; height:8px; cursor:ns-resize; } .rz.s { left:14px; right:14px; bottom:0; height:8px; cursor:ns-resize; }
+.rz.w { top:14px; bottom:14px; left:0; width:8px; cursor:ew-resize; } .rz.e { top:14px; bottom:14px; right:0; width:8px; cursor:ew-resize; }
+.rz.nw { left:0; top:0; width:14px; height:14px; cursor:nwse-resize; } .rz.se { right:0; bottom:0; width:14px; height:14px; cursor:nwse-resize; }
+.rz.ne { right:0; top:0; width:14px; height:14px; cursor:nesw-resize; } .rz.sw { left:0; bottom:0; width:14px; height:14px; cursor:nesw-resize; }
+
+/* Fade the whole phone in once the first frame is drawn and the scale is right. */
+#mb-root { opacity:0; transition:opacity .35s ease; }
+html.mb-ready #mb-root { opacity:1; }
+
+/* Touch indicator: the Mac cursor is hidden over the screen and replaced by a fingertip dot that presses on click and
+   leaves a fading trail while dragging, so it is obvious the phone is being touched. */
+#mb-trail { position:absolute; left:0; top:0; width:440px; height:956px; pointer-events:none; overflow:visible; opacity:0; transition:opacity .35s ease-out; }
+#mb-trail.live { opacity:1; transition:none; }
+#mb-trail path { fill:none; stroke:rgba(255,255,255,.55); stroke-width:14; stroke-linecap:round; stroke-linejoin:round; }
+#mb-touch { position:absolute; left:0; top:0; width:42px; height:42px; margin:-21px 0 0 -21px; border-radius:50%; pointer-events:none; opacity:0;
+  background:rgba(255,255,255,.30); border:1.5px solid rgba(255,255,255,.9); box-sizing:border-box;
+  box-shadow:0 0 0 1px rgba(0,0,0,.28), 0 3px 10px rgba(0,0,0,.4), inset 0 0 8px rgba(255,255,255,.25);
+  transition:opacity .14s ease-out, scale .1s ease-out, background .1s ease-out; will-change:translate; }
+#mb-touch.on { opacity:1; }
+#mb-touch.down { scale:.8; background:rgba(255,255,255,.55); }

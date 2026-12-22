@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3A3D46"/><stop offset=".5" stop-color="#17191E"/><stop offset="1" stop-color="#07080B"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="512" cy="800" r="470" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5663FF" stop-opacity=".62"/><stop offset=".55" stop-color="#4A55F0" stop-opacity=".16"/><stop offset="1" stop-color="#4A55F0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bevel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset=".35" stop-color="#fff" stop-opacity=".04"/><stop offset="1" stop-color="#fff" stop-opacity=".08"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FAFAFC"/><stop offset=".38" stop-color="#9599A3"/><stop offset=".62" stop-color="#D3D6DC"/><stop offset="1" stop-color="#6B6F79"/>
+    </linearGradient>
+    <linearGradient id="scr" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#86B8FF"/><stop offset=".45" stop-color="#5B5DF3"/><stop offset="1" stop-color="#15164D"/>
+    </linearGradient>
+    <radialGradient id="scrGlow" cx="540" cy="760" r="250" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#C9A8FF" stop-opacity=".65"/><stop offset="1" stop-color="#C9A8FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sheenH" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".30"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ghost" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".62"/><stop offset="1" stop-color="#fff" stop-opacity=".18"/>
+    </linearGradient>
+    <clipPath id="body"><rect x="100" y="100" width="824" height="824" rx="190"/></clipPath>
+    <clipPath id="phone"><rect x="395" y="212" width="290" height="600" rx="54"/></clipPath>
+    <clipPath id="screen"><rect x="407" y="224" width="266" height="576" rx="43"/></clipPath>
+    <filter id="blur26" x="-40%" y="-30%" width="180%" height="170%"><feGaussianBlur stdDeviation="26"/></filter>
+    <filter id="blur20" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur stdDeviation="20"/></filter>
+  </defs>
+
+  <!-- tile -->
+  <rect x="100" y="112" width="824" height="824" rx="190" fill="#000" opacity=".55" filter="url(#blur20)"/>
+  <rect x="100" y="100" width="824" height="824" rx="190" fill="url(#bg)"/>
+  <g clip-path="url(#body)"><rect x="100" y="100" width="824" height="824" fill="url(#glow)"/></g>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="188.5" fill="none" stroke="url(#bevel)" stroke-width="3"/>
+
+  <!-- ghost (the mirror) -->
+  <rect x="339" y="212" width="290" height="600" rx="54" fill="#fff" fill-opacity=".05" stroke="url(#ghost)" stroke-width="6"/>
+
+  <!-- phone -->
+  <rect x="395" y="240" width="290" height="600" rx="54" fill="#000" opacity=".6" filter="url(#blur26)"/>
+  <rect x="395" y="212" width="290" height="600" rx="54" fill="#0A0B0E"/>
+  <g clip-path="url(#screen)">
+    <rect x="407" y="224" width="266" height="576" fill="url(#scr)"/>
+    <rect x="407" y="224" width="266" height="576" fill="url(#scrGlow)"/>
+  </g>
+  <rect x="498" y="244" width="84" height="24" rx="12" fill="#050506"/>
+  <rect x="395" y="212" width="290" height="600" rx="54" fill="none" stroke="url(#rim)" stroke-width="9"/>
+  <rect x="399.5" y="216.5" width="281" height="591" rx="49.5" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="2"/>
+
+  <!-- glass sheen across the pane -->
+  <g clip-path="url(#phone)">
+    <rect x="388" y="120" width="120" height="820" fill="url(#sheenH)" transform="rotate(21 540 512)"/>
+    <rect x="525" y="120" width="34" height="820" fill="url(#sheenH)" opacity=".55" transform="rotate(21 540 512)"/>
+  </g>
+</svg>
