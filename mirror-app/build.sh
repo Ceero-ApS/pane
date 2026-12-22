@@ -54,8 +54,16 @@ if [ "$BUNDLE" = 1 ]; then
     PYTHONPATH="$CACHE/site-packages" PYTHONDONTWRITEBYTECODE=1 "$CACHE/python/bin/python3.12" -I -c \
       "import sys; sys.path.insert(0, '$CACHE/site-packages'); import iphone_mcp.mirror, iphone_mcp.server, iphone_mcp.engine; print('runtime import check ok')" \
       2>&1 | grep -v -iE "warn" || { echo "runtime import check FAILED"; rm -rf "$CACHE"; exit 1; }
+    # The release is public: nothing of the build machine's home folder may ship (sysconfig data, dylib id, bytecode paths).
+    install_name_tool -id @rpath/libpython3.12.dylib "$CACHE/python/lib/libpython3.12.dylib" 2>/dev/null || true
+    grep -rIl "$HOME" "$CACHE" 2>/dev/null | xargs -I{} sed -i '' "s#$HOME#/Pane#g" {} 2>/dev/null || true
+    find "$CACHE" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
     # Pre-compile: the signed bundle is read-only to us, so Python must never write .pyc files at run time.
-    "$CACHE/python/bin/python3.12" -m compileall -q -j 0 "$CACHE/python/lib" "$CACHE/site-packages" >/dev/null || true
+    # -s/-p rewrite the recorded source paths so tracebacks (and the pyc files) carry no build-machine path.
+    "$CACHE/python/bin/python3.12" -m compileall -q -f -j 0 -s "$CACHE" -p /Pane/runtime "$CACHE/python/lib" "$CACHE/site-packages" >/dev/null || true
+    if grep -rla "$HOME" "$CACHE" 2>/dev/null | head -3 | grep -q .; then
+      echo "runtime still contains $HOME; refusing to ship"; grep -rla "$HOME" "$CACHE" | head -5; rm -rf "$CACHE"; exit 1
+    fi
   fi
   rm -rf "$RT" && mkdir -p "$RT"
   ditto "$CACHE/python" "$RT/python" && ditto "$CACHE/site-packages" "$RT/site-packages"
