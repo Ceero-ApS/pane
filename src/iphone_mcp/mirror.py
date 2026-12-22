@@ -18,6 +18,7 @@ import sys
 
 import contextlib
 import json
+import secrets
 
 from pymobiledevice3.remote.core_device.hid_service import (
     DIGITIZER_EDGE_BOTTOM,
@@ -29,6 +30,7 @@ from pymobiledevice3.remote.core_device.hid_service import (
     DIGITIZER_EVENT_START,
     IndigoHIDService,
 )
+from pymobiledevice3.remote.core_device.app_service import AppServiceService
 from pymobiledevice3.remote.core_device.screen_stream import ScreenStreamServer
 from pymobiledevice3.remote.userspace_tunnel import UserspaceRsdTunnel
 from pymobiledevice3.usbmux import list_devices
@@ -82,6 +84,81 @@ class MirrorServer(ScreenStreamServer):
             self._indigo = None  # reopen next time
             return 500, f"edge touch failed: {e!r}".encode()
         return 200, b"ok"
+
+
+class PaneApi:
+    """Tiny loopback API beside the viewer: GET /apps and POST /launch for the app launcher.
+
+    The viewer server has no such routes, so this one lives on its own port. Every request needs the per-session
+    token (handed to the window over stdout, never written to disk) and, when a browser sends an Origin, it has to
+    be the viewer's own origin, so a web page in a real browser cannot drive the phone through it.
+    """
+
+    def __init__(self, rsd, viewer_origin: str):
+        self._rsd, self._origin = rsd, viewer_origin
+        self.token = secrets.token_urlsafe(24)
+        self._srv: asyncio.AbstractServer | None = None
+        self._apps: AppServiceService | None = None
+        self._stack = contextlib.AsyncExitStack()
+        self.port = 0
+
+    async def start(self) -> int:
+        self._srv = await asyncio.start_server(self._conn, "127.0.0.1", 0)
+        self.port = self._srv.sockets[0].getsockname()[1]
+        return self.port
+
+    async def close(self) -> None:
+        if self._srv:
+            self._srv.close()
+        with contextlib.suppress(Exception):
+            await self._stack.aclose()
+
+    async def _svc(self) -> AppServiceService:
+        if self._apps is None:
+            self._apps = await self._stack.enter_async_context(AppServiceService(self._rsd))
+        return self._apps
+
+    async def _conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+            lines = head.decode("latin1").split("\r\n")
+            method, path, _ = lines[0].split(" ", 2)
+            h = {k.strip().lower(): v.strip() for k, v in (l.split(":", 1) for l in lines[1:] if ":" in l)}
+            body = await reader.readexactly(int(h.get("content-length", 0))) if h.get("content-length") else b""
+            origin = h.get("origin")
+            cors = (f"Access-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Headers: x-pane-token, content-type\r\n"
+                    "Vary: Origin\r\n") if origin == self._origin else ""
+            if method == "OPTIONS":
+                code, out = "204 No Content", b""
+            elif h.get("x-pane-token") != self.token or (origin and origin != self._origin):
+                code, out = "403 Forbidden", b"forbidden"
+            elif method == "GET" and path == "/apps":
+                apps = await (await self._svc()).list_apps(
+                    include_app_clips=False, include_hidden_apps=False, include_internal_apps=False,
+                    include_default_apps=True, include_removable_apps=True)
+                rows = sorted(({"name": a.get("name") or a.get("displayName") or a.get("bundleIdentifier"),
+                                "bundle_id": a.get("bundleIdentifier") or a.get("bundleID")} for a in apps),
+                              key=lambda d: str(d["name"]).lower())
+                code, out = "200 OK", json.dumps(rows).encode()
+            elif method == "POST" and path == "/launch":
+                bid = str(json.loads(body or b"{}").get("bundle_id", ""))
+                if not bid:
+                    code, out = "400 Bad Request", b"bundle_id required"
+                else:
+                    await (await self._svc()).launch_application(bid, kill_existing=False)
+                    code, out = "200 OK", b"ok"
+            else:
+                code, out = "404 Not Found", b"not found"
+            writer.write((f"HTTP/1.1 {code}\r\n{cors}Content-Type: application/json\r\nContent-Length: {len(out)}\r\n"
+                          "Connection: close\r\n\r\n").encode() + out)
+            await writer.drain()
+        except Exception as e:  # a bad client or a device hiccup must never take the mirror down
+            log.warning("pane api: %r", e)
+            self._apps = None
+            with contextlib.suppress(Exception):
+                writer.write(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        finally:
+            writer.close()
 
 
 def free_port() -> int:
@@ -173,9 +250,15 @@ async def run(port: int, udid: str | None, retry_seconds: float, transport: str 
                     compensate=True,
                 )
                 log.info("mirror ready on http://127.0.0.1:%d/", port)
+                pane_api = PaneApi(rsd, f"http://127.0.0.1:{port}")
+                api_port = await pane_api.start()
+                print(f"MIRROR_API=http://127.0.0.1:{api_port} {pane_api.token}", flush=True)  # parsed by the native window
                 print(f"MIRROR_URL=http://127.0.0.1:{port}/", flush=True)  # parsed by the native window
                 state("streaming")
-                await server.serve()
+                try:
+                    await server.serve()
+                finally:
+                    await pane_api.close()
         except asyncio.CancelledError:
             raise
         except Exception as e:  # device unplugged, locked at boot, tunnel dropped...

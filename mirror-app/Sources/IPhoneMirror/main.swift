@@ -44,6 +44,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var statusItem: NSStatusItem!
     var splashLoaded = false
     var pendingSplash: String?
+    var apiURL: URL?, apiToken: String?
+    var onTop = UserDefaults.standard.bool(forKey: "pane.onTop")
+    var pauseOnMinimize = UserDefaults.standard.object(forKey: "pane.pause") as? Bool ?? true
+    var recording = false, paused = false, crashRestarts = 0
+    var onTopItem: NSMenuItem?, pauseItem: NSMenuItem?
+    let defaults = UserDefaults.standard
 
     func applicationDidFinishLaunching(_ n: Notification) {
         PLog.log("launch")
@@ -73,6 +79,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         window.contentMinSize = NSSize(width: designW * 0.4, height: designH * 0.4)
         window.delegate = self
         window.center()
+        if onTop { window.level = .floating }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            // The tunnel does not survive sleep: start clean instead of waiting on a dead stream.
+            guard let self = self, self.ready, !self.quitting else { return }
+            PLog.log("system woke, restarting the mirror")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.restartServer() }
+        }
         window.alphaValue = 0   // revealed once the page reports a drawn, scaled frame (or on an error page)
         window.makeKeyAndOrderFront(nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.reveal() }
@@ -105,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         guard let d = m.body as? [String: Any], let cmd = d["cmd"] as? String else { return }
         switch cmd {
-        case "ready": PLog.log("page ready, reveal"); reveal()
+        case "ready": PLog.log("page ready, reveal"); crashRestarts = 0; reveal()
         case "splashAction":
             switch d["id"] as? String {
             case "settings": NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!)
@@ -114,11 +127,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             }
         case "close": NSApp.terminate(nil)
         case "minimize": window.miniaturize(nil)
-        case "pin": window.level = (d["on"] as? Bool ?? false) ? .floating : .normal
+        case "pin": setOnTop(d["on"] as? Bool ?? false)
+        case "pref": if let k = d["key"] as? String { defaults.set(d["value"], forKey: "pane." + k); if k == "pins" { buildStatusMenu() } }
+        case "recState": recording = d["on"] as? Bool ?? false
+        case "stopRecording": stopRecording()
+        case "apps": fetchApps()
+        case "launch": if let b = d["bundle_id"] as? String { launchApp(b) }
         case "size": (d["to"] as? String) == "actual" ? sizeActual() : sizeFit()
         case "drag": if let e = NSApp.currentEvent { window.performDrag(with: e) }
         case "resize": trackResize(edge: d["edge"] as? String ?? "se")
-        case "shot": saveShot(d["data"] as? String)
+        case "shot": saveShot(d["data"] as? String, copy: d["copy"] as? Bool ?? false)
         default: break
         }
     }
@@ -151,13 +169,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
     }
 
-    func saveShot(_ b64: String?) {
+    func saveShot(_ b64: String?, copy: Bool = false) {
         guard let b64 = b64, let data = Data(base64Encoded: b64) else { return }
+        if copy, let img = NSImage(data: data) {
+            NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects([img]); NSSound(named: "Grab")?.play(); return
+        }
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
         let url = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("iPhone Screenshot \(f.string(from: Date())).png")
         try? data.write(to: url)
         NSSound(named: "Grab")?.play()
+    }
+
+    // MARK: window options, recording, apps
+    func setOnTop(_ on: Bool) {
+        onTop = on; window.level = on ? .floating : .normal; defaults.set(on, forKey: "pane.onTop")
+        onTopItem?.state = on ? .on : .off; js("setPinned(\(on))")
+    }
+    @objc func toggleOnTop() { setOnTop(!onTop) }
+    @objc func togglePause() { pauseOnMinimize.toggle(); defaults.set(pauseOnMinimize, forKey: "pane.pause"); pauseItem?.state = pauseOnMinimize ? .on : .off; if !pauseOnMinimize { resume() } }
+    @objc func hidePreview() { window.orderOut(nil); pause() }
+    /// Pausing drops the stream (the phone stops encoding, the Mac stops decoding); resuming reloads the viewer.
+    func pause() {
+        guard pauseOnMinimize, ready, !paused, !recording else { return }
+        paused = true; PLog.log("pause"); web.loadHTMLString("<body style='background:transparent'></body>", baseURL: nil)
+    }
+    func resume() {
+        guard paused else { return }
+        paused = false; PLog.log("resume"); reload()
+    }
+    func windowDidMiniaturize(_ n: Notification) { pause() }
+    func windowDidDeminiaturize(_ n: Notification) { resume() }
+
+    func stopRecording() {
+        guard let u = url else { return }
+        var req = URLRequest(url: u.appendingPathComponent("record/stop")); req.httpMethod = "POST"; req.timeoutInterval = 300
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            DispatchQueue.main.async {
+                guard let data = data, !data.isEmpty, (resp as? HTTPURLResponse)?.statusCode == 200 else {
+                    PLog.log("recording failed: \(String(describing: err)) status \((resp as? HTTPURLResponse)?.statusCode ?? -1)"); NSSound.beep(); return }
+                let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Movies/Pane")
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+                let file = dir.appendingPathComponent("Pane Recording \(f.string(from: Date())).mp4")
+                do { try data.write(to: file); PLog.log("recording saved \(file.path) (\(data.count) bytes)")
+                    NSSound(named: "Glass")?.play(); NSWorkspace.shared.activateFileViewerSelecting([file])
+                } catch { PLog.log("recording write failed: \(error)"); NSSound.beep() }
+            }
+        }.resume()
+    }
+    @objc func revealRecordings() {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Movies/Pane")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); NSWorkspace.shared.open(dir)
+    }
+
+    func apiCall(_ path: String, method: String = "GET", body: [String: String]? = nil, done: @escaping (Data?, Int) -> Void) {
+        guard let base = apiURL, let tok = apiToken else { done(nil, 0); return }
+        var req = URLRequest(url: base.appendingPathComponent(path)); req.httpMethod = method; req.timeoutInterval = 20
+        req.setValue(tok, forHTTPHeaderField: "X-Pane-Token")
+        if let b = body { req.httpBody = try? JSONSerialization.data(withJSONObject: b); req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        URLSession.shared.dataTask(with: req) { d, r, _ in DispatchQueue.main.async { done(d, (r as? HTTPURLResponse)?.statusCode ?? 0) } }.resume()
+    }
+    func fetchApps() {
+        apiCall("apps") { [weak self] d, code in
+            guard let self = self else { return }
+            if code == 200, let d = d, let json = String(data: d, encoding: .utf8) { self.js("setApps(\(json))") }
+            else { self.js("appsError('Could not load the app list (\(code == 0 ? "not connected" : "HTTP \(code)")). Try again in a moment.')") }
+        }
+    }
+    func launchApp(_ bundleID: String) {
+        apiCall("launch", method: "POST", body: ["bundle_id": bundleID]) { _, code in if code != 200 { PLog.log("launch \(bundleID) failed: \(code)"); NSSound.beep() } }
+    }
+    @objc func launchPinned(_ s: NSMenuItem) {
+        if let b = s.representedObject as? String { launchApp(b) }
     }
 
     // MARK: skin
@@ -166,7 +250,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
               let t = try? String(contentsOf: u, encoding: .utf8) else { return "" }
         return t
     }
+    func prefsScript() -> WKUserScript {
+        var o: [String: Any] = ["barHidden": defaults.bool(forKey: "pane.barHidden"), "pinned": onTop]
+        if let b = defaults.array(forKey: "pane.bar") { o["bar"] = b }
+        if let p = defaults.array(forKey: "pane.pins") { o["pins"] = p }
+        let json = (try? JSONSerialization.data(withJSONObject: o)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        return WKUserScript(source: "if (location.protocol === 'http:') { window.__panePrefs = \(json); }", injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    }
+    /// Called before every viewer load so the page starts with the latest preferences.
+    func refreshScripts() { let u = web.configuration.userContentController; u.removeAllUserScripts(); installSkin(u) }
     func installSkin(_ ucc: WKUserContentController) {
+        ucc.addUserScript(prefsScript())
         let css = resource("skin", "css").replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "`", with: "\\`")
         let js = """
@@ -182,6 +276,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     @objc func goSwitcher() { js("switcher()") }
     @objc func goSpotlight() { js("spotlight()") }
     @objc func takeShot() { js("shot()") }
+    @objc func copyShot() { js("copyShot()") }
+    @objc func goNotifications() { js("notifications()") }
+    @objc func goControl() { js("control()") }
+    @objc func goSiri() { js("siri()") }
+    @objc func goBack() { js("back()") }
+    @objc func goForward() { js("forward()") }
+    @objc func volUp() { js("volumeUp()") }
+    @objc func volDown() { js("volumeDown()") }
+    @objc func muteToggle() { js("mute()") }
+    @objc func toggleRecording() { js("record()") }
+    @objc func openApps() { showWindow(); js("apps()") }
+    @objc func openComposer() { showWindow(); js("composer()") }
+    @objc func customizeBar() { js("customize()") }
     @objc func wakeUnlock() { js("unlock()") }
     @objc func lockPhone() { js("lock()") }
 
@@ -198,19 +305,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
     func restartServer() {
         quitting = true; server?.terminate(); server = nil; quitting = false
-        ready = false; stdoutBuf = Data(); logTail = []
+        ready = false; paused = false; apiURL = nil; apiToken = nil; stdoutBuf = Data(); logTail = []
         showSplash("Starting Pane", ""); startServer()
     }
-    func startServer() {
-        guard let uv = uvPath() else {
-            status("uv not found", detail: "Install uv (https://docs.astral.sh/uv/) and relaunch."); return
+    /// The bundled runtime (Contents/Resources/runtime) when present, else `uv run` in the repo (dev builds).
+    func serverCommand() -> (exe: String, args: [String], env: [String: String])? {
+        if let res = Bundle.main.resourceURL?.path {
+            let py = "\(res)/runtime/python/bin/python3.12"
+            if FileManager.default.isExecutableFile(atPath: py) {
+                return (py, ["-m", "iphone_mcp.mirror"],
+                        ["PYTHONPATH": "\(res)/runtime/site-packages", "PYTHONDONTWRITEBYTECODE": "1",
+                         "PYTHONNOUSERSITE": "1", "PYTHONUNBUFFERED": "1"])
+            }
         }
+        guard let uv = uvPath() else { return nil }
+        return (uv, ["run", "--python", "3.12", "--directory", projectRoot(), "iphone-mirror"], [:])
+    }
+    func startServer() {
+        guard let cmd = serverCommand() else {
+            status("Pane is incomplete", detail: "The bundled Python runtime is missing. Reinstall Pane."); return
+        }
+        PLog.log("server command: \(cmd.exe) \(cmd.args.joined(separator: " "))")
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: uv)
-        p.arguments = ["run", "--python", "3.12", "--directory", projectRoot(), "iphone-mirror"]
+        p.executableURL = URL(fileURLWithPath: cmd.exe)
+        p.arguments = cmd.args
         let out = Pipe(), err = Pipe()
         p.standardOutput = out; p.standardError = err
-        var env = ProcessInfo.processInfo.environment
+        var env = ProcessInfo.processInfo.environment.merging(cmd.env) { _, new in new }
         env["PANE_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)   // the server exits if Pane is killed
         p.environment = env
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
@@ -224,6 +345,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         p.terminationHandler = { [weak self] proc in
             DispatchQueue.main.async {
                 guard let self = self, !self.quitting else { return }
+                if self.crashRestarts < 3 {      // reconnect on its own: 2 s, 4 s, 8 s, then show the error
+                    self.crashRestarts += 1; let wait = Double(1 << self.crashRestarts)
+                    PLog.log("server exited (\(proc.terminationStatus)), restarting in \(wait)s (attempt \(self.crashRestarts))")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { self.restartServer() }
+                    return
+                }
                 self.status("Mirror server stopped (exit \(proc.terminationStatus))",
                             detail: self.logTail.suffix(6).joined(separator: "\n"))
             }
@@ -236,6 +363,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             let line = String(decoding: stdoutBuf[..<nl], as: UTF8.self)
             stdoutBuf.removeSubrange(...nl)
             if line.hasPrefix("MIRROR_STATE=") { onState(String(line.dropFirst(13))); continue }
+            if line.hasPrefix("MIRROR_API=") {
+                let p = line.dropFirst(11).split(separator: " ")
+                if p.count == 2, let u = URL(string: String(p[0])) { apiURL = u; apiToken = String(p[1]) }
+                continue
+            }
             if line.hasPrefix("MIRROR_URL="), let u = URL(string: String(line.dropFirst(11))) {
                 PLog.log("MIRROR_URL \(u)"); url = u; waitUntilServing(u, attempts: 40)
             }
@@ -269,7 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 guard let self = self else { return }
                 if (resp as? HTTPURLResponse)?.statusCode == 200 {
                     PLog.log("viewer serving, loading page"); self.ready = true
-                    NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; self.window.animator().alphaValue = 0 }) { self.web.load(URLRequest(url: u)) }
+                    NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; self.window.animator().alphaValue = 0 }) { self.refreshScripts(); self.web.load(URLRequest(url: u)) }
                 } else if attempts > 0 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.waitUntilServing(u, attempts: attempts - 1) }
                 } else { self.status("Viewer did not start", detail: self.logTail.suffix(6).joined(separator: "\n")) }
@@ -308,29 +440,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     // MARK: menu / lifecycle
     func buildMenu() {
         let main = NSMenu(); NSApp.mainMenu = main
-        let app = NSMenuItem(); main.addItem(app)
-        let m = NSMenu(); app.submenu = m
-        m.addItem(withTitle: "Reload Viewer", action: #selector(reload), keyEquivalent: "r").target = self
-        m.addItem(.separator())
-        m.addItem(withTitle: "Quit Pane", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        func top(_ title: String) -> NSMenu { let i = NSMenuItem(); main.addItem(i); let m = NSMenu(title: title); i.submenu = m; return m }
+        @discardableResult
+        func add(_ m: NSMenu, _ title: String, _ sel: Selector, _ key: String = "", _ mods: NSEvent.ModifierFlags = [.command]) -> NSMenuItem {
+            let it = m.addItem(withTitle: title, action: sel, keyEquivalent: key)
+            it.keyEquivalentModifierMask = mods; it.target = self; return it
+        }
+        let up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
 
-        let view = NSMenuItem(); main.addItem(view)
-        let vm = NSMenu(title: "View"); view.submenu = vm
-        for (title, sel, key) in [("Home Screen", #selector(goHome), "1"), ("App Switcher", #selector(goSwitcher), "2"),
-                                  ("Spotlight", #selector(goSpotlight), "3")] {
-            vm.addItem(withTitle: title, action: sel, keyEquivalent: key).target = self
-        }
-        vm.addItem(.separator())
-        for (title, sel, key) in [("Smaller", #selector(sizeSmaller), "-"), ("Actual Size", #selector(sizeActual), "0"),
-                                  ("Larger", #selector(sizeLarger), "=")] {
-            vm.addItem(withTitle: title, action: sel, keyEquivalent: key).target = self
-        }
-        vm.addItem(.separator())
-        vm.addItem(withTitle: "Wake & Unlock iPhone", action: #selector(wakeUnlock), keyEquivalent: "u").target = self
-        vm.addItem(withTitle: "Lock iPhone", action: #selector(lockPhone), keyEquivalent: "l").target = self
-        vm.addItem(.separator())
-        let shot = vm.addItem(withTitle: "Take Screenshot", action: #selector(takeShot), keyEquivalent: "s")
-        shot.keyEquivalentModifierMask = [.command, .shift]; shot.target = self
+        let app = top("Pane")
+        add(app, "Reload Viewer", #selector(reload), "r")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Quit Pane", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let phone = top("Phone")
+        add(phone, "Home Screen", #selector(goHome), "1"); add(phone, "App Switcher", #selector(goSwitcher), "2")
+        add(phone, "Spotlight", #selector(goSpotlight), "3"); add(phone, "Notifications", #selector(goNotifications), "4")
+        add(phone, "Control Center", #selector(goControl), "5"); add(phone, "Siri", #selector(goSiri), "6")
+        phone.addItem(.separator())
+        add(phone, "Back", #selector(goBack), "["); add(phone, "Forward", #selector(goForward), "]")
+        phone.addItem(.separator())
+        add(phone, "Volume Up", #selector(volUp), up, [.command, .option]); add(phone, "Volume Down", #selector(volDown), down, [.command, .option])
+        add(phone, "Mute", #selector(muteToggle), "m", [.command, .option])
+        phone.addItem(.separator())
+        add(phone, "Wake & Unlock iPhone", #selector(wakeUnlock), "u"); add(phone, "Lock iPhone", #selector(lockPhone), "l")
+        phone.addItem(.separator())
+        add(phone, "Apps…", #selector(openApps), "k"); add(phone, "Type Text…", #selector(openComposer), "t", [.command, .option])
+
+        let cap = top("Capture")
+        add(cap, "Take Screenshot", #selector(takeShot), "s", [.command, .shift])
+        add(cap, "Copy Screenshot", #selector(copyShot), "c", [.command, .shift])
+        cap.addItem(.separator())
+        add(cap, "Start / Stop Recording", #selector(toggleRecording), "r", [.command, .shift])
+        add(cap, "Show Recordings in Finder", #selector(revealRecordings))
+
+        let view = top("View")
+        add(view, "Smaller", #selector(sizeSmaller), "-"); add(view, "Actual Size", #selector(sizeActual), "0"); add(view, "Larger", #selector(sizeLarger), "=")
+        view.addItem(.separator())
+        onTopItem = add(view, "Keep on Top", #selector(toggleOnTop), "p", [.command, .shift]); onTopItem?.state = onTop ? .on : .off
+        pauseItem = add(view, "Pause When Minimized", #selector(togglePause)); pauseItem?.state = pauseOnMinimize ? .on : .off
+        add(view, "Hide Preview", #selector(hidePreview), "h", [.command, .option])
+        view.addItem(.separator())
+        add(view, "Customize Bottom Bar…", #selector(customizeBar))
     }
     /// Menu-bar item: a template glyph (macOS tints it for light/dark) with the actions you want without raising the window.
     func buildStatusItem() {
@@ -343,18 +494,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             statusItem.button?.title = "Pane"
         }
         statusItem.button?.toolTip = "Pane"
+        buildStatusMenu()
+    }
+    func buildStatusMenu() {
         let menu = NSMenu()
         for (title, sel) in [("Show Pane", #selector(showWindow)), ("Wake & Unlock iPhone", #selector(wakeUnlock)),
                              ("Lock iPhone", #selector(lockPhone)), ("Home Screen", #selector(goHome)),
-                             ("Take Screenshot", #selector(takeShot))] {
+                             ("Take Screenshot", #selector(takeShot)), ("Start / Stop Recording", #selector(toggleRecording))] {
             menu.addItem(withTitle: title, action: sel, keyEquivalent: "").target = self
         }
+        let pins = defaults.array(forKey: "pane.pins") as? [[String: String]] ?? []
+        menu.addItem(.separator())
+        let apps = NSMenuItem(title: "Open App", action: nil, keyEquivalent: ""); let sub = NSMenu()
+        for p in pins { if let n = p["name"], let id = p["id"] { let it = sub.addItem(withTitle: n, action: #selector(launchPinned(_:)), keyEquivalent: ""); it.target = self; it.representedObject = id } }
+        if pins.isEmpty { sub.addItem(withTitle: "Pin apps from Phone ▸ Apps…", action: nil, keyEquivalent: "") }
+        else { sub.addItem(.separator()) }
+        sub.addItem(withTitle: "All Apps…", action: #selector(openApps), keyEquivalent: "").target = self
+        apps.submenu = sub; menu.addItem(apps)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Pane", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         statusItem.menu = menu
     }
-    @objc func showWindow() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
-    @objc func reload() { if let u = url, ready { web.load(URLRequest(url: u)) } }
+    @objc func showWindow() { if window.isMiniaturized { window.deminiaturize(nil) }; window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); resume() }
+    @objc func reload() { if let u = url, ready { refreshScripts(); web.load(URLRequest(url: u)) } }
     func windowWillClose(_ n: Notification) { NSApp.terminate(nil) }
     func applicationWillTerminate(_ n: Notification) {
         quitting = true

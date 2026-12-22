@@ -80,9 +80,18 @@
       const up = () => path(32768, 65400, 32768, 26000, 14, 12, 0, 'bottom');
       await up(); await sleep(900); await up(); document.getElementById('c').focus({ preventScroll: true }); },
     lock: () => press('lock'),
-    shot: () => { const c = document.getElementById('c'); c.toBlob((b) => { const r = new FileReader();
-        r.onload = () => native('shot', { data: String(r.result).split(',')[1] }); r.readAsDataURL(b); }, 'image/png'); },
+    shot: (copy) => { const c = document.getElementById('c'); c.toBlob((b) => { const r = new FileReader();
+        r.onload = () => native('shot', { data: String(r.result).split(',')[1], copy: copy === true }); r.readAsDataURL(b); }, 'image/png'); },
+    copyShot: () => api.shot(true),
+    volumeUp: () => press('volume-up'), volumeDown: () => press('volume-down'), mute: () => press('mute'),
+    record: () => toggleRecord(),
+    composer: () => openComposer(), apps: () => openApps(), customize: () => openBarEditor(),
+    setPinned: (on) => { root.querySelector('#t-pin').classList.toggle('pinned', !!on); },
+    setApps: (list) => { appsList = list; renderApps(); }, appsError: (m) => { appsList = null; appsMsg(m); },
+    recStopped: (ok) => { setRecUi(false); },
   };
+  const prefs = window.__panePrefs || {};
+  const setPref = (key, value) => { prefs[key] = value; native('pref', { key, value }); };
   window.__mirror = api;
 
   const svg = (d) => '<svg viewBox="0 0 24 24">' + d + '</svg>';
@@ -100,6 +109,11 @@
     ctrl: '<rect x="3" y="4" width="18" height="7" rx="3.5"/><circle cx="7" cy="7.5" r="1.8" fill="currentColor"/><rect x="3" y="13" width="18" height="7" rx="3.5"/><circle cx="17" cy="16.5" r="1.8" fill="currentColor"/>',
     wave: '<path d="M5 10v4M8.5 7v10M12 4v16M15.5 8v8M19 10.5v3"/>',
     srch: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20.5 20.5"/>',
+    apps: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/>',
+    volup: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/>',
+    voldn: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6"/>',
+    mute: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+    kbd: '<rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7 14h10"/>',
   };
   const ic = (id, key, title) => `<button class="ic" id="${id}" title="${title}">${svg(I[key])}</button>`;
 
@@ -112,7 +126,8 @@
       '<span class="title">iPhone</span><span class="sp"></span>' +
       ic('t-unlock', 'lock', 'Wake & Unlock (⌘U) — then type your passcode on this keyboard') + ic('t-shot', 'cam', 'Screenshot (⇧⌘S)') + ic('t-rec', 'rec', 'Record screen') + ic('t-pin', 'pin', 'Keep on top') +
       ic('t-rot', 'rot', 'Rotate') + ic('t-gear', 'gear', 'More') +
-      '<div id="mb-menu"><div data-a="sound">Toggle Sound</div><div data-a="style">Toggle Light / Dark</div>' +
+      '<div id="mb-menu"><div data-a="apps">Apps…  ⌘K</div><div data-a="type">Type Text…  ⌥⌘T</div><div data-a="bar">Customize Bottom Bar…</div><hr>' +
+      '<div data-a="sound">Toggle Sound</div><div data-a="style">Toggle Light / Dark</div>' +
       '<div data-a="size1">Actual Size (⌘0)</div><div data-a="restart">Restart Stream</div></div>' +
     '</div>' +
     '<div id="mb-phone">' + phoneBodySvg() + '<div id="mb-screen"></div>' +
@@ -121,10 +136,7 @@
       '<div class="hwb l" style="top:289px;height:70px" data-b="volume-down"></div>' +
       '<div class="hwb r" style="top:246px;height:108px" data-b="lock"></div>' +
     '</div>' +
-    '<div class="pill" id="mb-bot">' +
-      ic('b-back', 'back', 'Back') + ic('b-home', 'home', 'Home Screen (⌘1)') + ic('b-notif', 'bell', 'Notifications') +
-      ic('b-ctrl', 'ctrl', 'Control Center') + ic('b-siri', 'wave', 'Siri') + ic('b-srch', 'srch', 'Spotlight (⌘3)') + ic('b-fwd', 'fwd', 'Forward') +
-    '</div>' + ['n','s','e','w','nw','ne','sw','se'].map((e) => `<div class="rz ${e}" data-e="${e}"></div>`).join('');
+    '<div class="pill" id="mb-bot"></div>' + ['n','s','e','w','nw','ne','sw','se'].map((e) => `<div class="rz ${e}" data-e="${e}"></div>`).join('');
   document.body.appendChild(root);
 
   const screen = root.querySelector('#mb-screen');
@@ -195,12 +207,29 @@
   };
 
   const on = (id, fn) => root.querySelector('#' + id).addEventListener('click', fn);
-  on('b-back', api.back); on('b-home', api.home); on('b-notif', api.notifications); on('b-ctrl', api.control);
-  on('b-siri', api.siri); on('b-srch', api.spotlight); on('b-fwd', api.forward);
+  // Bottom bar: a user-chosen, ordered subset of these (at most 8 fit), kept in the app's preferences.
+  const BAR = {
+    back: ['back', 'Back', () => api.back()], home: ['home', 'Home Screen (⌘1)', () => api.home()],
+    notif: ['bell', 'Notifications (⌘4)', () => api.notifications()], ctrl: ['ctrl', 'Control Center (⌘5)', () => api.control()],
+    siri: ['wave', 'Siri (⌘6)', () => api.siri()], srch: ['srch', 'Spotlight (⌘3)', () => api.spotlight()], fwd: ['fwd', 'Forward', () => api.forward()],
+    apps: ['apps', 'Apps (⌘K)', () => api.apps()], type: ['kbd', 'Type Text (⌥⌘T)', () => api.composer()],
+    volup: ['volup', 'Volume Up (⌥⌘↑)', () => api.volumeUp()], voldn: ['voldn', 'Volume Down (⌥⌘↓)', () => api.volumeDown()],
+    mute: ['mute', 'Mute (⌥⌘M)', () => api.mute()],
+  };
+  const BAR_DEFAULT = ['back', 'home', 'notif', 'ctrl', 'siri', 'srch', 'fwd'], BAR_MAX = 8;
+  const barIds = () => (Array.isArray(prefs.bar) ? prefs.bar.filter((k) => BAR[k]) : BAR_DEFAULT).slice(0, BAR_MAX);
+  function renderBar() {
+    const bot = root.querySelector('#mb-bot');
+    bot.style.display = prefs.barHidden ? 'none' : '';
+    bot.innerHTML = barIds().map((k) => ic('b-' + k, BAR[k][0], BAR[k][1])).join('');
+    barIds().forEach((k) => on('b-' + k, BAR[k][2]));
+  }
+  renderBar();
   on('l-close', () => native('close')); on('l-min', () => native('minimize')); on('l-zoom', () => native('size', { to: 'fit' }));
   on('t-shot', api.shot); on('t-unlock', api.unlock);
-  on('t-rec', () => { click('record'); root.querySelector('#t-rec').classList.toggle('on'); });
+  on('t-rec', () => toggleRecord());
   on('t-pin', () => { const b = root.querySelector('#t-pin'); b.classList.toggle('pinned'); native('pin', { on: b.classList.contains('pinned') }); });
+  if (prefs.pinned) { api.setPinned(true); }
   on('t-rot', () => click('rotate-right'));
   const menu = root.querySelector('#mb-menu');
   on('t-gear', (e) => { e.stopPropagation(); menu.classList.toggle('open'); });
@@ -209,6 +238,7 @@
     const a = e.target.dataset && e.target.dataset.a; if (!a) return;
     if (a === 'sound') click('sound-toggle'); else if (a === 'style') click('style-toggle');
     else if (a === 'restart') click('restart'); else if (a === 'size1') native('size', { to: 'actual' });
+    else if (a === 'apps') openApps(); else if (a === 'type') openComposer(); else if (a === 'bar') openBarEditor();
   });
 
   // Hardware buttons: held while pressed, like the real ones.
@@ -224,9 +254,141 @@
     if (e.target.closest('button, .lights, #mb-menu')) return; native('drag'); }));
   root.querySelectorAll('.rz').forEach((el) => el.addEventListener('mousedown', (e) => { e.preventDefault(); native('resize', { edge: el.dataset.e }); }));
 
+
+  // ---- Overlays inside the phone screen: app launcher, text composer, bottom-bar editor ------------------------------
+  const mk = (id, html) => { const d = document.createElement('div'); d.id = id; d.className = 'mb-ov'; d.innerHTML = html; screen.appendChild(d); return d; };
+  const stopKeys = (el) => el.addEventListener('keydown', (e) => e.stopPropagation(), false);
+  const closeOv = () => { [appsEl, compEl, barEl].forEach((o) => o.classList.remove('open')); document.getElementById('c').focus({ preventScroll: true }); };
+
+  // Apps: search, launch, pin. The list comes from the device through the app (never from the page), pins live in the prefs.
+  const appsEl = mk('mb-apps', '<input id="mb-apps-q" placeholder="Search apps" spellcheck="false" autocomplete="off"><div id="mb-apps-list"></div>');
+  const appsQ = appsEl.querySelector('#mb-apps-q'), appsL = appsEl.querySelector('#mb-apps-list');
+  let appsList = null, appsSel = 0, appsShown = [];
+  const pins = () => (Array.isArray(prefs.pins) ? prefs.pins : []);
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const appsMsg = (m) => { appsL.innerHTML = '<p class="msg">' + esc(m) + '</p>'; };
+  function renderApps() {
+    if (!appsList) return;
+    const q = appsQ.value.trim().toLowerCase(), pinIds = new Set(pins().map((p) => p.id));
+    const match = (a) => !q || String(a.name).toLowerCase().includes(q) || String(a.bundle_id).toLowerCase().includes(q);
+    const pinned = pins().filter(match).map((p) => ({ name: p.name, bundle_id: p.id }));
+    const rest = appsList.filter((a) => !pinIds.has(a.bundle_id) && match(a));
+    appsShown = pinned.concat(rest); appsSel = Math.min(appsSel, Math.max(0, appsShown.length - 1));
+    appsL.innerHTML = appsShown.length ? appsShown.map((a, i) =>
+      `<div class="row${i === appsSel ? ' sel' : ''}" data-i="${i}"><span class="nm">${esc(a.name)}</span>` +
+      `<button class="star${pinIds.has(a.bundle_id) ? ' on' : ''}" data-i="${i}" title="Pin to the top and to the menu bar">★</button></div>`).join('') : '<p class="msg">No apps match.</p>';
+    const s = appsL.querySelector('.sel'); if (s) s.scrollIntoView({ block: 'nearest' });
+  }
+  function launchApp(a) { if (!a) return; native('launch', { bundle_id: a.bundle_id, name: a.name }); closeOv(); }
+  function openApps() {
+    closeOv(); appsEl.classList.add('open'); appsQ.value = ''; appsSel = 0;
+    if (appsList) renderApps(); else { appsMsg('Loading apps…'); native('apps'); }
+    appsQ.focus();
+  }
+  appsQ.addEventListener('input', () => { appsSel = 0; renderApps(); });
+  appsQ.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') closeOv();
+    else if (e.key === 'ArrowDown') { appsSel = Math.min(appsShown.length - 1, appsSel + 1); renderApps(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { appsSel = Math.max(0, appsSel - 1); renderApps(); e.preventDefault(); }
+    else if (e.key === 'Enter') launchApp(appsShown[appsSel]);
+  });
+  appsL.addEventListener('click', (e) => {
+    const i = e.target.closest('[data-i]'); if (!i) return; const a = appsShown[+i.dataset.i];
+    if (e.target.classList.contains('star')) {
+      const has = pins().some((p) => p.id === a.bundle_id);
+      setPref('pins', has ? pins().filter((p) => p.id !== a.bundle_id) : pins().concat([{ id: a.bundle_id, name: a.name }]));
+      renderApps();
+    } else launchApp(a);
+  });
+  appsEl.addEventListener('mousedown', (e) => { if (e.target === appsEl) closeOv(); });
+
+  // Text composer: a native Mac text field (accents, emoji, any input method). Send puts the text on the phone's
+  // pasteboard and pastes it, so it lands exactly where the cursor is on the phone.
+  const compEl = mk('mb-comp', '<textarea id="mb-comp-t" placeholder="Type here: accents, emoji and input methods work" spellcheck="true"></textarea>' +
+    '<div class="bar"><span class="hint">⌘↵ send · esc close</span><span id="mb-comp-e"></span><button id="mb-comp-x">Close</button><button id="mb-comp-s" class="go">Send</button></div>');
+  const compT = compEl.querySelector('#mb-comp-t'), compE = compEl.querySelector('#mb-comp-e');
+  async function sendComposer() {
+    const text = compT.value; if (!text) return; compE.textContent = '';
+    try {
+      const r = await fetch('/clipboard', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      await postJson('/key', { usages: [0xE3, 0x19] }); await sleep(70); await postJson('/key', { usages: [] });
+      compT.value = '';
+    } catch (e) { compE.textContent = 'Could not reach the phone clipboard (' + (e.message || e) + ')'; }
+  }
+  function openComposer() { closeOv(); compEl.classList.add('open'); compT.focus(); }
+  compT.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') closeOv(); else if (e.key === 'Enter' && e.metaKey) { e.preventDefault(); sendComposer(); }
+  });
+  compEl.querySelector('#mb-comp-s').addEventListener('click', sendComposer);
+  compEl.querySelector('#mb-comp-x').addEventListener('click', closeOv);
+
+  // Bottom-bar editor: tick what shows, reorder with the arrows, or hide the bar.
+  const barEl = mk('mb-baredit', '<h3>Bottom controls</h3><div id="mb-bl"></div><label class="hide"><input type="checkbox" id="mb-bh"> Hide the bottom bar</label>' +
+    '<div class="bar"><span class="hint" id="mb-bn"></span><button class="go" id="mb-bd">Done</button></div>');
+  const barL = barEl.querySelector('#mb-bl'), barH = barEl.querySelector('#mb-bh'), barN = barEl.querySelector('#mb-bn');
+  let barOrder = [];
+  function renderBarEditor() {
+    const on_ = new Set(barIds());
+    barL.innerHTML = barOrder.map((k, i) => `<div class="row"><label><input type="checkbox" data-k="${k}" ${on_.has(k) ? 'checked' : ''}> ${esc(BAR[k][1].replace(/ \(.*/, ''))}</label>` +
+      `<span><button data-m="${i}:-1" ${i === 0 ? 'disabled' : ''}>▲</button><button data-m="${i}:1" ${i === barOrder.length - 1 ? 'disabled' : ''}>▼</button></span></div>`).join('');
+    barN.textContent = on_.size + ' of ' + BAR_MAX + ' shown';
+  }
+  function openBarEditor() {
+    closeOv(); const cur = barIds(); barOrder = cur.concat(Object.keys(BAR).filter((k) => !cur.includes(k)));
+    barH.checked = !!prefs.barHidden; renderBarEditor(); barEl.classList.add('open');
+  }
+  barL.addEventListener('click', (e) => {
+    const k = e.target.dataset && e.target.dataset.k, m = e.target.dataset && e.target.dataset.m;
+    if (m) { const [i, d] = m.split(':').map(Number); const t = barOrder[i]; barOrder[i] = barOrder[i + d]; barOrder[i + d] = t; }
+    const sel = barOrder.filter((x) => (x === k ? e.target.checked : barIds().includes(x)));
+    if (k && sel.length > BAR_MAX) { e.target.checked = false; return; }
+    setPref('bar', barOrder.filter((x) => (x === k ? e.target.checked : barIds().includes(x))));
+    renderBar(); renderBarEditor();
+  });
+  barH.addEventListener('change', () => { setPref('barHidden', barH.checked); renderBar(); });
+  barEl.querySelector('#mb-bd').addEventListener('click', closeOv);
+  [barEl].forEach((o) => o.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeOv(); }));
+
+  // ---- Recording: the server records the MP4, the app saves it to ~/Movies/Pane --------------------------------------
+  let recording = false, recT0 = 0, recTimer = 0;
+  const titleEl = root.querySelector('#mb-top .title');
+  function setRecUi(on) {
+    recording = on; root.querySelector('#t-rec').classList.toggle('on', on); native('recState', { on });
+    clearInterval(recTimer);
+    if (on) { recT0 = Date.now(); const tick = () => { const s = Math.floor((Date.now() - recT0) / 1000);
+      titleEl.textContent = '● ' + String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); }; tick(); recTimer = setInterval(tick, 500); }
+    else titleEl.textContent = 'iPhone';
+  }
+  async function toggleRecord() {
+    if (!recording) {
+      try { const r = await fetch('/record/start', { method: 'POST' }); if (r.ok) setRecUi(true); } catch (e) {}
+    } else { setRecUi(false); native('stopRecording'); }
+  }
+  fetch('/record', { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (j && j.recording) setRecUi(true); }).catch(() => {});
+
+  // ---- Scroll wheel / trackpad -> a finger drag. Natural direction; the finger lifts 90 ms after the last event, so
+  // the trackpad's own inertia events keep one drag going and iOS adds its fling when the finger leaves the glass.
+  let wh = null, wq = Promise.resolve();
+  const wpost = (t, x, y) => { wq = wq.then(() => touch(t, x, y)).catch(() => {}); };
+  const clampT = (v) => Math.max(2500, Math.min(63000, Math.round(v)));
+  document.getElementById('c').addEventListener('wheel', (e) => {
+    e.preventDefault(); if (e.ctrlKey || typeof window.touchCoords !== 'function') return;
+    const k = (e.deltaMode === 1 ? 16 : 1) * 55, dx = -e.deltaX * k, dy = -e.deltaY * k, c = window.touchCoords(e);
+    if (!wh) { wh = { x: c.x, y: c.y, t: 0 }; wpost('contact', wh.x, wh.y); }
+    let nx = wh.x + dx, ny = wh.y + dy;
+    if (nx < 2500 || nx > 63000 || ny < 2500 || ny > 63000) {       // ran out of glass: lift and set down again at the pointer
+      wpost('release', wh.x, wh.y); wh.x = c.x; wh.y = c.y; wpost('contact', wh.x, wh.y); nx = wh.x + dx; ny = wh.y + dy; }
+    wh.x = clampT(nx); wh.y = clampT(ny); wpost('contact', wh.x, wh.y);
+    clearTimeout(wh.t); const h = wh; h.t = setTimeout(() => { wpost('release', h.x, h.y); if (wh === h) wh = null; }, 90);
+  }, { passive: false });
+
   window.addEventListener('keydown', (e) => {
     if (!e.metaKey) return;
     const k = e.key;
+    if (e.altKey || (e.shiftKey && k.toLowerCase() !== 's')) return;   // other combos are menu items
     if (k === '1') api.home(); else if (k === '2') api.switcher(); else if (k === '3') api.spotlight();
     else if (e.shiftKey && k.toLowerCase() === 's') api.shot();
     else if (k.toLowerCase() === 'u') api.unlock(); else if (k.toLowerCase() === 'l') api.lock(); else return;

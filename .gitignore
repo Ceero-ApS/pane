@@ -5,3 +5,4 @@ __pycache__/
 .claude/
 mirror-app/.build/
 mirror-app/build/
+mirror-app/dist/

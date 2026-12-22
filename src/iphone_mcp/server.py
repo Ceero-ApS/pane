@@ -32,8 +32,15 @@ async def lifespan(_: FastMCP) -> AsyncIterator[None]:
 
 
 mcp = FastMCP("iphone", instructions=(
-    "Controls a real iPhone. Call `screenshot` first and after every action to see the result. "
-    "x/y arguments are pixel coordinates in the most recent screenshot image."
+    "Controls the user's REAL iPhone (not a simulator), the same phone the Pane app mirrors on their Mac. "
+    "Use it whenever a task needs a real device: live-testing a deployed or TestFlight app, a PWA or website in "
+    "mobile Safari, push notifications, camera/GPS/biometric flows, or anything the iOS Simulator cannot show. "
+    "Prefer it over the simulator when the user says 'on my phone', 'real device' or 'live test'. "
+    "Workflow: `list_apps` to find the bundle id, `launch_app`, then `screenshot` first and after every action "
+    "to see the result. x/y arguments are pixel coordinates in the most recent screenshot image. "
+    "For a website, launch com.apple.mobilesafari and open the address bar. "
+    "Never type the phone passcode or any password: if the phone is locked, ask the user to unlock it "
+    "(Pane's Wake & Unlock lets them type it on their Mac keyboard). The user can watch everything live in Pane."
 ), lifespan=lifespan)
 
 

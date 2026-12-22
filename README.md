@@ -99,3 +99,19 @@ Pane runs from this checkout: it launches `uv run … iphone-mirror` in the proj
 `uv` and the repo on the machine. To hand it to someone else you would still need to bundle a Python runtime and the venv inside the app,
 sign with `Developer ID Application` (`SIGN_IDENTITY=… DIST=1 ./build.sh` turns on the hardened runtime), notarize with `notarytool`,
 and ship a DMG. None of that has been done or tested.
+
+
+## Features (Pane 0.2)
+
+- **Input:** click/drag = touch; the mouse wheel and trackpad scroll the phone (natural direction, inertia kept); Mac shortcuts forward as Cmd+key.
+- **Phone menu:** Home, App Switcher, Spotlight, Notifications, Control Center, Siri, Back/Forward, Volume, Mute, Wake & Unlock, Lock. Menu shortcuts: Cmd+1..6, Cmd+[ and ], Opt+Cmd+Up/Down/M, Cmd+U, Cmd+L.
+- **Apps (Cmd+K):** search every installed app, Enter launches, the star pins it (pins come first and appear in the menu-bar item's *Open App* submenu). Backed by a loopback API with a per-session token; see `PaneApi` in `mirror.py`.
+- **Type Text (Opt+Cmd+T):** a native Mac text box (accents, emoji, input methods). Send pastes into the phone via its clipboard, so it replaces the phone's clipboard.
+- **Capture:** screenshot to Desktop (Shift+Cmd+S) or clipboard (Shift+Cmd+C); MP4 recording (Shift+Cmd+R) saved to `~/Movies/Pane` and revealed in Finder.
+- **Window:** Keep on Top, Pause When Minimized (drops the stream, resumes on restore), Hide Preview, customizable bottom bar (View > Customize Bottom Bar).
+- **Reconnect:** the server restarts itself (2 s, 4 s, 8 s) after a crash and after the Mac wakes from sleep.
+- **Not possible:** a bandwidth or recording-quality setting. The phone's encoder has no such knob in the screen-stream service.
+
+## Letting Claude use Pane
+
+The `iphone` MCP server carries instructions telling Claude when to prefer the real phone, and the user skill `~/.claude/skills/test-on-iphone` describes the live-test workflow. Register once: `claude mcp add --scope user iphone -- uv run --directory <repo> iphone-mcp`.

@@ -70,3 +70,29 @@ html.mb-ready #mb-root { opacity:1; }
   transition:opacity .14s ease-out, scale .1s ease-out, background .1s ease-out; will-change:translate; }
 #mb-touch.on { opacity:1; }
 #mb-touch.down { scale:.8; background:rgba(255,255,255,.55); }
+
+
+/* Overlays inside the phone screen: app launcher, text composer, bottom-bar editor. */
+.mb-ov { position:absolute; display:none; z-index:8; box-sizing:border-box; color:#f2f2f4; font-size:14px; -webkit-user-select:text; user-select:text; cursor:default; }
+.mb-ov.open { display:flex; }
+.mb-ov button { all:unset; padding:6px 12px; border-radius:8px; background:rgba(255,255,255,.12); font-size:13px; cursor:default; }
+.mb-ov button:hover { background:rgba(255,255,255,.2); } .mb-ov button.go { background:#0a84ff; } .mb-ov button.go:hover { background:#3395ff; }
+.mb-ov button:disabled { opacity:.3; }
+.mb-ov .hint { color:rgba(255,255,255,.5); font-size:12px; flex:1; }
+.mb-ov .bar { display:flex; align-items:center; gap:8px; }
+#mb-apps { inset:0; flex-direction:column; padding:56px 14px 18px; gap:10px; background:rgba(18,18,20,.82); -webkit-backdrop-filter:blur(28px) saturate(1.4); backdrop-filter:blur(28px) saturate(1.4); }
+#mb-apps-q { all:unset; box-sizing:border-box; padding:10px 14px; border-radius:11px; background:rgba(255,255,255,.12); font-size:16px; color:#fff; -webkit-user-select:text; user-select:text; }
+#mb-apps-list { flex:1; overflow-y:auto; border-radius:10px; }
+#mb-apps-list .row { display:flex; align-items:center; padding:8px 10px; border-radius:9px; }
+#mb-apps-list .row.sel { background:#0a84ff; } #mb-apps-list .nm { flex:1; font-size:15px; }
+#mb-apps-list .star { padding:2px 6px; background:none; color:rgba(255,255,255,.28); font-size:16px; } #mb-apps-list .star:hover { background:none; color:#fff; } #mb-apps-list .star.on { color:#ffd60a; }
+#mb-apps-list .msg { color:rgba(255,255,255,.55); text-align:center; margin:30px 0; }
+#mb-apps-list::-webkit-scrollbar { width:0; }
+#mb-comp { left:12px; right:12px; bottom:34px; flex-direction:column; gap:8px; padding:10px; border-radius:16px; background:rgba(34,34,36,.96); box-shadow:0 0 0 1px rgba(255,255,255,.12) inset, 0 12px 36px rgba(0,0,0,.55); }
+#mb-comp-t { box-sizing:border-box; width:100%; min-height:84px; max-height:260px; resize:vertical; border:0; outline:0; border-radius:10px; padding:9px 11px; background:rgba(255,255,255,.08); color:#fff; font:15px -apple-system,sans-serif; -webkit-user-select:text; user-select:text; }
+#mb-comp-e { color:#ff453a; font-size:12px; }
+#mb-baredit { left:14px; right:14px; top:80px; flex-direction:column; gap:10px; padding:14px; border-radius:18px; background:rgba(34,34,36,.97); box-shadow:0 0 0 1px rgba(255,255,255,.12) inset, 0 12px 36px rgba(0,0,0,.55); }
+#mb-baredit h3 { margin:0 0 2px; font-size:16px; } #mb-baredit .row { display:flex; justify-content:space-between; align-items:center; padding:3px 0; }
+#mb-baredit .row label { display:flex; gap:9px; align-items:center; } #mb-baredit .row span button { padding:3px 8px; margin-left:4px; }
+#mb-baredit .hide { display:flex; gap:9px; align-items:center; padding-top:6px; border-top:1px solid rgba(255,255,255,.1); }
+#mb-menu hr { border:0; border-top:1px solid rgba(255,255,255,.12); margin:5px 4px; }
