@@ -86,6 +86,17 @@ class MirrorServer(ScreenStreamServer):
         return 200, b"ok"
 
 
+# System placeholders the phone reports as apps but nobody launches (verified against iOS 27.2).
+_HIDDEN_APPS = {"com.apple.ActivityMessagesApp", "com.apple.icloud.apps.messages.business"}
+
+
+def user_facing(app: dict) -> bool:
+    """False for daemons and wrappers (/System/Library/...), hidden/internal flags and known placeholders."""
+    bid = app.get("bundleIdentifier") or app.get("bundleID")
+    return bool(bid) and bid not in _HIDDEN_APPS and not str(app.get("path", "")).startswith("/System/") \
+        and not app.get("isHidden") and not app.get("isInternal")
+
+
 class PaneApi:
     """Tiny loopback API beside the viewer: GET /apps and POST /launch for the app launcher.
 
@@ -137,8 +148,8 @@ class PaneApi:
                     include_app_clips=False, include_hidden_apps=False, include_internal_apps=False,
                     include_default_apps=True, include_removable_apps=True)
                 rows = sorted(({"name": a.get("name") or a.get("displayName") or a.get("bundleIdentifier"),
-                                "bundle_id": a.get("bundleIdentifier") or a.get("bundleID")} for a in apps),
-                              key=lambda d: str(d["name"]).lower())
+                                "bundle_id": a.get("bundleIdentifier") or a.get("bundleID")}
+                               for a in apps if user_facing(a)), key=lambda d: str(d["name"]).lower())
                 code, out = "200 OK", json.dumps(rows).encode()
             elif method == "POST" and path == "/launch":
                 bid = str(json.loads(body or b"{}").get("bundle_id", ""))

@@ -1,14 +1,15 @@
 """Device-free checks for the token-guarded app launcher API: `.venv/bin/python -m unittest tests.test_pane_api -v`."""
 import asyncio, json, unittest
 
-from iphone_mcp.mirror import PaneApi
+from iphone_mcp.mirror import PaneApi, user_facing
 
 ORIGIN = "http://127.0.0.1:5555"
 
 
 class FakeApps:
     def __init__(self): self.launched = []
-    async def list_apps(self, **_): return [{"name": "Zed", "bundleIdentifier": "z"}, {"name": "calc", "bundleIdentifier": "c"}]
+    async def list_apps(self, **_): return [{"name": "Zed", "bundleIdentifier": "z"}, {"name": "calc", "bundleIdentifier": "c"},
+                                            {"name": "AssistiveTouch", "bundleIdentifier": "d", "path": "/System/Library/CoreServices/AssistiveTouch.app"}]
     async def launch_application(self, bid, kill_existing=False): self.launched.append(bid)
 
 
@@ -55,6 +56,16 @@ class PaneApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_preflight_needs_no_token(self):
         self.assertEqual((await call(self.api, "OPTIONS", "/launch", {"Origin": ORIGIN}))[0], 204)
+
+
+class Filter(unittest.TestCase):
+    def test_user_facing(self):
+        self.assertTrue(user_facing({"bundleIdentifier": "com.apple.Preferences", "path": "/Applications/Preferences.app"}))
+        self.assertTrue(user_facing({"bundleIdentifier": "x", "path": "/private/var/containers/Bundle/Application/A/X.app"}))
+        self.assertFalse(user_facing({"bundleIdentifier": "d", "path": "/System/Library/CoreServices/B.app"}))
+        self.assertFalse(user_facing({"bundleIdentifier": "com.apple.ActivityMessagesApp", "path": "/Applications/A.app"}))
+        self.assertFalse(user_facing({"bundleIdentifier": "h", "isHidden": True}))
+        self.assertFalse(user_facing({"name": "no id"}))
 
 
 if __name__ == "__main__":
