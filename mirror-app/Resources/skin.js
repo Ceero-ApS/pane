@@ -226,7 +226,7 @@
   }
   renderBar();
   on('l-close', () => native('close')); on('l-min', () => native('minimize')); on('l-zoom', () => native('size', { to: 'fit' }));
-  on('t-shot', api.shot); on('t-unlock', api.unlock);
+  on('t-shot', api.shot); on('t-unlock', () => native('unlock'));
   on('t-rec', () => toggleRecord());
   on('t-pin', () => { const b = root.querySelector('#t-pin'); b.classList.toggle('pinned'); native('pin', { on: b.classList.contains('pinned') }); });
   if (prefs.pinned) { api.setPinned(true); }
@@ -391,7 +391,7 @@
     if (e.altKey || (e.shiftKey && k.toLowerCase() !== 's')) return;   // other combos are menu items
     if (k === '1') api.home(); else if (k === '2') api.switcher(); else if (k === '3') api.spotlight();
     else if (e.shiftKey && k.toLowerCase() === 's') api.shot();
-    else if (k.toLowerCase() === 'u') api.unlock(); else if (k.toLowerCase() === 'l') api.lock(); else return;
+    else if (k.toLowerCase() === 'u') native('unlock'); else if (k.toLowerCase() === 'l') api.lock(); else return;
     e.preventDefault();
   }, true);
 

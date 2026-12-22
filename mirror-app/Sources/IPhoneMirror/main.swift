@@ -125,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             case "retry": restartServer()
             default: break
             }
+        case "unlock": wakeUnlock()
         case "close": NSApp.terminate(nil)
         case "minimize": window.miniaturize(nil)
         case "pin": setOnTop(d["on"] as? Bool ?? false)
@@ -289,7 +290,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     @objc func openApps() { showWindow(); js("apps()") }
     @objc func openComposer() { showWindow(); js("composer()") }
     @objc func customizeBar() { js("customize()") }
-    @objc func wakeUnlock() { js("unlock()") }
+    // Wake & Unlock: wake the phone and raise the passcode pad; with a saved passcode, ask for Touch ID meanwhile
+    // and type it for the user. Without one, the user types it on the Mac keyboard as before.
+    @objc func wakeUnlock() {
+        showWindow()
+        guard Passcode.isSaved, let viewer = url else { js("unlock()"); return }
+        let group = DispatchGroup(); var authed = false
+        group.enter(); web.callAsyncJavaScript("await window.__mirror.unlock(); return 1", arguments: [:], in: nil, in: .page) { _ in group.leave() }
+        group.enter(); Passcode.authenticate(reason: "Unlock your iPhone") { ok in authed = ok; group.leave() }
+        group.notify(queue: .global(qos: .userInitiated)) {
+            guard authed, let code = Passcode.read() else { return }
+            Thread.sleep(forTimeInterval: 0.5)
+            Passcode.type(code, viewer: viewer, submit: !code.allSatisfy { $0.isNumber })
+            PLog.log("passcode typed via Touch ID")
+        }
+    }
+    @objc func setPasscode() { if Passcode.promptAndSave() { PLog.log("passcode saved to keychain") } }
+    @objc func forgetPasscode() { Passcode.forget(); PLog.log("passcode removed from keychain") }
     @objc func lockPhone() { js("lock()") }
 
     // MARK: server process
@@ -464,6 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         add(phone, "Mute", #selector(muteToggle), "m", [.command, .option])
         phone.addItem(.separator())
         add(phone, "Wake & Unlock iPhone", #selector(wakeUnlock), "u"); add(phone, "Lock iPhone", #selector(lockPhone), "l")
+        add(phone, "Set iPhone Passcode for Touch ID…", #selector(setPasscode), ""); add(phone, "Forget Saved Passcode", #selector(forgetPasscode), "")
         phone.addItem(.separator())
         add(phone, "Apps…", #selector(openApps), "k"); add(phone, "Type Text…", #selector(openComposer), "t", [.command, .option])
 

@@ -115,3 +115,18 @@ and ship a DMG. None of that has been done or tested.
 ## Letting Claude use Pane
 
 The `iphone` MCP server carries instructions telling Claude when to prefer the real phone, and the user skill `~/.claude/skills/test-on-iphone` describes the live-test workflow. Register once: `claude mcp add --scope user iphone -- uv run --directory <repo> iphone-mcp`.
+
+## Touch ID unlock
+
+Phone → **Set iPhone Passcode for Touch ID…** saves your passcode once (typed into a native secure field) in
+the Mac login keychain. After that, **Wake & Unlock** (⌘U, the lock button or the menu-bar item) wakes the
+phone, asks for Touch ID (or Apple Watch / Mac password) and types the passcode on the phone's key pad.
+**Forget Saved Passcode** removes it.
+
+- The passcode never touches the web page, the logs or the MCP server; Pane types it as keyboard presses.
+- macOS only lets a biometric keychain ACL work for apps with a provisioning profile, so Pane enforces Touch ID
+  itself, on top of the keychain's per-app access control. Re-signing with another identity makes macOS ask once
+  for your Mac password to let Pane read the item again.
+- If the phone is already unlocked, Wake & Unlock swipes home and the digits land on the home screen: use it on a
+  locked phone. Digits and letters only (alphanumeric codes are submitted with Return).
+- Claude never gets the passcode: the `iphone` MCP tools can't read it, and the skill still says to ask you to unlock.
