@@ -1,0 +1,48 @@
+<!doctype html><meta charset="utf-8">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:transparent;-webkit-user-select:none;cursor:default;
+    font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;color:#e9eaf0}
+  /* Same 491 x 1127 stage and phone position as skin.css, scaled to the window. */
+  #stage{position:fixed;left:0;top:0;width:491px;height:1127px;transform-origin:0 0}
+  #phone{position:absolute;left:10px;top:64px;width:471px;height:987px;border-radius:77.5px;
+    background:linear-gradient(135deg,#b9bcc6 0%,#6d707a 18%,#9a9da8 50%,#5b5e68 82%,#a9acb7 100%);
+    box-shadow:0 26px 60px rgba(0,0,0,.45),0 6px 16px rgba(0,0,0,.35);
+    opacity:0;transform:scale(.985);animation:in .45s cubic-bezier(.2,.7,.2,1) forwards}
+  #glass{position:absolute;inset:3.5px;border-radius:74px;background:#000}
+  #screen{position:absolute;left:12px;top:12px;width:440px;height:956px;border-radius:62px;overflow:hidden;
+    background:radial-gradient(120% 70% at 50% 108%,rgba(86,99,255,.34),transparent 62%),linear-gradient(#15171d,#07080b)}
+  #island{position:absolute;left:50%;top:12px;width:122px;height:35px;margin-left:-61px;border-radius:18px;background:#000}
+  #center{position:absolute;left:0;right:0;top:300px;text-align:center}
+  #icon{width:132px;height:132px;display:block;margin:0 auto 30px;filter:drop-shadow(0 10px 24px rgba(60,70,255,.35));
+    animation:breathe 3.2s ease-in-out infinite}
+  #title{font-size:19px;font-weight:600;letter-spacing:-.01em;margin:0 36px 8px}
+  #detail{color:#9aa0b4;margin:0 44px;min-height:38px;white-space:pre-line}
+  #bar{width:120px;height:3px;border-radius:2px;margin:26px auto 0;background:rgba(255,255,255,.09);overflow:hidden;transition:opacity .3s}
+  #bar i{display:block;width:40%;height:100%;border-radius:2px;background:linear-gradient(90deg,transparent,#8b95ff,transparent);
+    animation:slide 1.35s ease-in-out infinite}
+  #act{display:none;margin:22px auto 0;padding:8px 18px;border:0;border-radius:999px;font:inherit;font-weight:600;color:#fff;
+    background:#4c5bff;box-shadow:0 4px 14px rgba(76,91,255,.45);cursor:pointer}
+  #act:active{transform:scale(.97)}
+  body.err #bar{opacity:0} body.err #title{color:#ffd7d7}
+  body.act #act{display:block}
+  @keyframes in{to{opacity:1;transform:none}} @keyframes slide{from{transform:translateX(-120%)}to{transform:translateX(320%)}}
+  @keyframes breathe{50%{transform:scale(1.035)}}
+  @media (prefers-reduced-motion:reduce){#icon,#bar i{animation:none}}
+</style>
+<div id="stage"><div id="phone"><div id="glass"><div id="screen"><div id="island"></div>
+  <div id="center">
+    <img id="icon" alt="" src="__ICON__">
+    <div id="title">Starting Pane</div>
+    <div id="detail"></div>
+    <div id="bar"><i></i></div>
+    <button id="act"></button>
+  </div></div></div></div></div>
+<script>
+  const $=id=>document.getElementById(id); let actId='';
+  function fit(){$('stage').style.transform='scale('+(innerWidth/491)+')'} addEventListener('resize',fit); fit();
+  // setState(title, detail, {error, action:{id,label}})
+  window.setState=(t,d,o)=>{o=o||{};$('title').textContent=t;$('detail').textContent=d||'';
+    document.body.classList.toggle('err',!!o.error);
+    document.body.classList.toggle('act',!!o.action); if(o.action){$('act').textContent=o.action.label;actId=o.action.id}};
+  $('act').onclick=()=>{try{webkit.messageHandlers.win.postMessage({cmd:'splashAction',id:actId})}catch(e){}};
+</script>

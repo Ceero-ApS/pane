@@ -90,6 +90,26 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def state(name: str, detail: str = "") -> None:
+    """Machine-readable progress for the native window's splash (one ``MIRROR_STATE=`` line per change)."""
+    print(f"MIRROR_STATE={name}" + (f" {detail}" if detail else ""), flush=True)
+
+
+def multicast_blocked() -> bool:
+    """True when macOS refuses mDNS from this process (Local Network privacy not granted to the app).
+
+    pymobiledevice3 only finds out after its full ~8 s bonjour timeout; one UDP send tells us in milliseconds.
+    """
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+            sk.settimeout(0.3)
+            sk.sendto(b"", ("224.0.0.251", 5353))
+        return False
+    except OSError as e:
+        return e.errno in (65, 1, 13)  # EHOSTUNREACH / EPERM / EACCES
+
+
 async def pick_tunnel(udid: str | None, transport: str) -> tuple[UserspaceRsdTunnel, str]:
     """USB when the cable is in, else Wi-Fi (RemotePairing over bonjour). ``transport`` forces one.
 
@@ -103,15 +123,40 @@ async def pick_tunnel(udid: str | None, transport: str) -> tuple[UserspaceRsdTun
             usb = []
         transport = "usb" if usb else "wifi"
     if transport == "usb":
+        state("connecting", "usb")
         return UserspaceRsdTunnel(serial=udid), "usb"
+    if multicast_blocked():
+        state("local-network-blocked")
+        raise RuntimeError("Local Network access not granted to this app yet")
+    state("connecting", "wifi")
     return UserspaceRsdTunnel(serial=udid, remotepairing=True), "wifi"
+
+
+async def _exit_with_parent() -> None:
+    """The native app passes its pid; if it dies without a clean quit (kill -9, crash) do not linger as an orphan."""
+    import os
+    pid = int(os.environ.get("PANE_PARENT_PID", "0") or 0)
+    if not pid:
+        return
+    while True:
+        await asyncio.sleep(2)
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            log.info("parent %d is gone, exiting", pid)
+            os._exit(0)
+        except PermissionError:
+            pass
 
 
 async def run(port: int, udid: str | None, retry_seconds: float, transport: str = "auto",
               motion_idr: bool = False) -> None:
     port = port or free_port()  # 0 = pick a free one (a fixed port may belong to another app)
+    watcher = asyncio.create_task(_exit_with_parent())  # noqa: F841 (kept alive for the process lifetime)
+    first = True
     while True:
         try:
+            state("looking")
             tunnel, used = await pick_tunnel(udid, transport)
             async with tunnel as rsd:
                 log.info("tunnel up over %s", used)
@@ -129,12 +174,17 @@ async def run(port: int, udid: str | None, retry_seconds: float, transport: str 
                 )
                 log.info("mirror ready on http://127.0.0.1:%d/", port)
                 print(f"MIRROR_URL=http://127.0.0.1:{port}/", flush=True)  # parsed by the native window
+                state("streaming")
                 await server.serve()
         except asyncio.CancelledError:
             raise
         except Exception as e:  # device unplugged, locked at boot, tunnel dropped...
             log.warning("mirror session ended: %r; retrying in %.0fs", e, retry_seconds)
-        await asyncio.sleep(retry_seconds)
+            if "DeviceNotFound" in type(e).__name__ or "did not answer" in str(e):
+                state("no-device")
+        # Retry fast the first time (the Local Network grant usually lands within a second), then back off.
+        await asyncio.sleep(0.7 if first else retry_seconds)
+        first = False
 
 
 def main() -> None:
@@ -143,7 +193,7 @@ def main() -> None:
     p.add_argument("--udid", default=os.environ.get("IPHONE_MCP_UDID"))
     p.add_argument("--transport", choices=["auto", "usb", "wifi"],
                    default=os.environ.get("IPHONE_MIRROR_TRANSPORT", "auto"))
-    p.add_argument("--retry-seconds", type=float, default=3.0)
+    p.add_argument("--retry-seconds", type=float, default=2.0)
     p.add_argument("--motion-idr", action="store_true",
                    default=os.environ.get("IPHONE_MIRROR_MOTION_IDR") == "1",
                    help="force a keyframe every second while the screen moves (faster recovery, visible pulsing)")

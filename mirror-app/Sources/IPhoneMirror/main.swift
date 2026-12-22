@@ -12,6 +12,26 @@ final class MirrorWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
+/// Timestamped log at ~/Library/Logs/Pane/pane.log (the first thing to attach to a bug report).
+enum PLog {
+    static let t0 = Date()
+    static let url: URL = {
+        let d = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Pane")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        let u = d.appendingPathComponent("pane.log")
+        if let sz = (try? FileManager.default.attributesOfItem(atPath: u.path))?[.size] as? Int, sz > 512_000 {
+            try? FileManager.default.removeItem(at: d.appendingPathComponent("pane.1.log"))
+            try? FileManager.default.moveItem(at: u, to: d.appendingPathComponent("pane.1.log"))
+        }
+        return u
+    }()
+    static func log(_ s: String) {
+        let line = String(format: "[%@ +%.2fs] %@\n", ISO8601DateFormatter().string(from: Date()), Date().timeIntervalSince(t0), s)
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        else { try? Data(line.utf8).write(to: url) }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     var window: NSWindow!
     var web: WKWebView!
@@ -22,8 +42,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var ready = false
     var quitting = false
     var statusItem: NSStatusItem!
+    var splashLoaded = false
+    var pendingSplash: String?
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        PLog.log("launch")
+        if let id = Bundle.main.bundleIdentifier,
+           let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0 != NSRunningApplication.current }) {
+            PLog.log("already running (pid \(other.processIdentifier)), handing over"); other.activate(); NSApp.terminate(nil); return
+        }
         buildMenu()
         buildStatusItem()
         let cfg = WKWebViewConfiguration()
@@ -51,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.reveal() }
         NSApp.activate(ignoringOtherApps: true)
 
-        status("Starting mirror…", detail: "Plug the iPhone in by USB and unlock it.")
+        showSplash("Starting Pane", "")
         startServer()
     }
 
@@ -78,7 +105,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         guard let d = m.body as? [String: Any], let cmd = d["cmd"] as? String else { return }
         switch cmd {
-        case "ready": reveal()
+        case "ready": PLog.log("page ready, reveal"); reveal()
+        case "splashAction":
+            switch d["id"] as? String {
+            case "settings": NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!)
+            case "retry": restartServer()
+            default: break
+            }
         case "close": NSApp.terminate(nil)
         case "minimize": window.miniaturize(nil)
         case "pin": window.level = (d["on"] as? Bool ?? false) ? .floating : .normal
@@ -163,6 +196,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         return ["\(home)/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv"]
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
+    func restartServer() {
+        quitting = true; server?.terminate(); server = nil; quitting = false
+        ready = false; stdoutBuf = Data(); logTail = []
+        showSplash("Starting Pane", ""); startServer()
+    }
     func startServer() {
         guard let uv = uvPath() else {
             status("uv not found", detail: "Install uv (https://docs.astral.sh/uv/) and relaunch."); return
@@ -172,6 +210,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         p.arguments = ["run", "--python", "3.12", "--directory", projectRoot(), "iphone-mirror"]
         let out = Pipe(), err = Pipe()
         p.standardOutput = out; p.standardError = err
+        var env = ProcessInfo.processInfo.environment
+        env["PANE_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)   // the server exits if Pane is killed
+        p.environment = env
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData; if d.isEmpty { return }
             DispatchQueue.main.async { self?.onStdout(d) }
@@ -187,21 +228,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                             detail: self.logTail.suffix(6).joined(separator: "\n"))
             }
         }
-        do { try p.run(); server = p } catch { status("Could not start server", detail: "\(error)") }
+        do { try p.run(); server = p; PLog.log("server spawned pid \(p.processIdentifier)") } catch { status("Could not start server", detail: "\(error)") }
     }
     func onStdout(_ d: Data) {
         stdoutBuf.append(d)
         while let nl = stdoutBuf.firstIndex(of: 10) {
             let line = String(decoding: stdoutBuf[..<nl], as: UTF8.self)
             stdoutBuf.removeSubrange(...nl)
+            if line.hasPrefix("MIRROR_STATE=") { onState(String(line.dropFirst(13))); continue }
             if line.hasPrefix("MIRROR_URL="), let u = URL(string: String(line.dropFirst(11))) {
-                url = u; waitUntilServing(u, attempts: 40)
+                PLog.log("MIRROR_URL \(u)"); url = u; waitUntilServing(u, attempts: 40)
             }
+        }
+    }
+    func onState(_ s: String) {
+        PLog.log("state \(s)")
+        if ready { return }
+        let parts = s.split(separator: " ", maxSplits: 1).map(String.init)
+        switch parts[0] {
+        case "looking": showSplash("Looking for your iPhone", "")
+        case "connecting": showSplash(parts.count > 1 && parts[1] == "usb" ? "Connecting over USB" : "Connecting over Wi-Fi", "")
+        case "local-network-blocked":
+            showSplash("Allow Pane on your network",
+                       "macOS has to let Pane find your iPhone over Wi-Fi.\nTurn Pane on under Local Network.",
+                       action: ("settings", "Open Privacy Settings"))
+        case "no-device":
+            showSplash("iPhone not found", "Unlock it and join the same Wi-Fi, or plug it in by USB.\nPane keeps looking.")
+        default: break
         }
     }
     func onLog(_ d: Data) {
         for l in String(decoding: d, as: UTF8.self).split(separator: "\n") {
-            logTail.append(String(l)); if logTail.count > 60 { logTail.removeFirst() }
+            PLog.log("srv: \(l)"); logTail.append(String(l)); if logTail.count > 60 { logTail.removeFirst() }
         }
     }
     func waitUntilServing(_ u: URL, attempts: Int) {
@@ -210,7 +268,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 if (resp as? HTTPURLResponse)?.statusCode == 200 {
-                    self.ready = true; self.web.load(URLRequest(url: u))
+                    PLog.log("viewer serving, loading page"); self.ready = true
+                    NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; self.window.animator().alphaValue = 0 }) { self.web.load(URLRequest(url: u)) }
                 } else if attempts > 0 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.waitUntilServing(u, attempts: attempts - 1) }
                 } else { self.status("Viewer did not start", detail: self.logTail.suffix(6).joined(separator: "\n")) }
@@ -222,15 +281,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         NSAnimationContext.runAnimationGroup { $0.duration = 0.25; window.animator().alphaValue = 1 }
     }
     func status(_ title: String, detail: String) {
+        showSplash(title, detail, error: true, action: ("retry", "Try Again"))
+    }
+    /// The phone-shaped splash: loaded once, then updated in place so state changes never flash.
+    func showSplash(_ title: String, _ detail: String, error: Bool = false, action: (id: String, label: String)? = nil) {
+        func q(_ s: String) -> String { // JS string literal
+            let d = try? JSONSerialization.data(withJSONObject: [s]); return String(decoding: d ?? Data("[\"\"]".utf8), as: UTF8.self).dropFirst().dropLast().description
+        }
+        let act = action.map { "{id:\(q($0.id)),label:\(q($0.label))}" } ?? "null"
+        let call = "setState(\(q(title)),\(q(detail)),{error:\(error),action:\(act)})"
+        if splashLoaded && web.url?.scheme != "http" { web.evaluateJavaScript(call, completionHandler: nil); reveal(); return }
+        pendingSplash = call; splashLoaded = false
+        var html = resource("splash", "html")
+        if let png = Bundle.main.url(forResource: "splash-icon", withExtension: "png"), let data = try? Data(contentsOf: png) {
+            html = html.replacingOccurrences(of: "__ICON__", with: "data:image/png;base64," + data.base64EncodedString())
+        }
+        web.loadHTMLString(html, baseURL: nil)
+    }
+    func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+        guard w.url?.scheme != "http" else { return }
+        splashLoaded = true
+        if let c = pendingSplash { w.evaluateJavaScript(c, completionHandler: nil); pendingSplash = nil }
         reveal()
-        let esc = { (s: String) in s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
-        web.loadHTMLString("""
-        <body style="margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
-        background:rgba(20,20,22,.92);border-radius:44px;color:#ddd;font:14px -apple-system,sans-serif;text-align:center;
-        padding:24px;box-sizing:border-box">
-        <div style="font-size:17px;margin-bottom:8px">\(esc(title))</div>
-        <pre style="white-space:pre-wrap;color:#888;font-size:12px">\(esc(detail))</pre></body>
-        """, baseURL: nil)
     }
 
     // MARK: menu / lifecycle

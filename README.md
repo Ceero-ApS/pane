@@ -77,3 +77,25 @@ and the first swipe only wakes it.
 ## Touch indicator
 
 Over the phone screen the Mac cursor is hidden and replaced by a translucent fingertip dot. It shrinks and brightens while the mouse button is down, and a fading trail follows the drag, so it is clear when the phone is being touched. It lives in `mirror-app/Resources/skin.js` / `skin.css` (`#mb-touch`, `#mb-trail`), listens passively on the window, and never sends or blocks input itself.
+
+## Startup, logs and permissions
+
+- **Startup:** about 5 s warm, 8 s on the first launch after a reboot (a cold T9 disk cache). Pane shows a phone-shaped splash
+  that says what it is doing ("Looking for your iPhone", "Connecting over Wi-Fi", "iPhone not found"), then fades into the live phone.
+- **Local Network:** Wi-Fi discovery needs macOS Local Network access for Pane. Pane detects a missing grant in milliseconds (one mDNS
+  probe), shows "Allow Pane on your network" with an *Open Privacy Settings* button, and keeps retrying until it works.
+  Before this check it waited out an 8 s bonjour timeout and a 3 s retry on every launch.
+- **Stable signing matters:** `mirror-app/build.sh` signs with your `Apple Development` identity when the keychain has one. An ad hoc
+  signature changes on every build, so macOS forgets Pane's Local Network and removable-volume (T9) grants each time.
+- **Log:** `~/Library/Logs/Pane/pane.log` (timestamped, rotates at 500 KB) has every launch phase and the server's output. Attach it to bug reports.
+- **One instance:** launching Pane again brings the running window forward. If Pane is force-quit, the mirror server notices within
+  2 s and exits (it is given Pane's pid in `PANE_PARENT_PID`).
+- **Server states** (`MIRROR_STATE=` lines on stdout): `looking`, `connecting usb|wifi`, `local-network-blocked`, `no-device`, `streaming`.
+- **Tests (no iPhone needed):** `PYTHONPATH=src .venv/bin/python -m unittest tests.test_mirror_state -v`
+
+## Distribution (not done)
+
+Pane runs from this checkout: it launches `uv run … iphone-mirror` in the project folder (`ProjectRoot` in its Info.plist), so it needs
+`uv` and the repo on the machine. To hand it to someone else you would still need to bundle a Python runtime and the venv inside the app,
+sign with `Developer ID Application` (`SIGN_IDENTITY=… DIST=1 ./build.sh` turns on the hardened runtime), notarize with `notarytool`,
+and ship a DMG. None of that has been done or tested.
