@@ -52,6 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var pauseOnMinimize = UserDefaults.standard.object(forKey: "pane.pause") as? Bool ?? true
     var recording = false, paused = false, crashRestarts = 0
     var onTopItem: NSMenuItem?, pauseItem: NSMenuItem?
+    var userPaused = false      // Pause Mirroring: no server at all, so the phone's camera and microphone are free
+    var mirrorItem: NSMenuItem?
+    var mirrorTitle: String { userPaused ? "Resume Mirroring" : "Pause Mirroring" }
     let defaults = UserDefaults.standard
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -85,9 +88,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         if onTop { window.level = .floating }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             // The tunnel does not survive sleep: start clean instead of waiting on a dead stream.
-            guard let self = self, self.ready, !self.quitting else { return }
+            guard let self = self, self.ready, !self.quitting, !self.userPaused else { return }
             PLog.log("system woke, restarting the mirror")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.restartServer() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if !self.userPaused { self.restartServer() } }
         }
         window.alphaValue = 0   // revealed once the page reports a drawn, scaled frame (or on an error page)
         window.makeKeyAndOrderFront(nil)
@@ -129,10 +132,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         case "splashAction":
             switch d["id"] as? String {
             case "settings": NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork")!)
-            case "retry": restartServer()
+            case "retry", "resume": restartServer()
             default: break
             }
         case "unlock": wakeUnlock()
+        case "pauseMirror": pauseMirroring()
         case "setpass": setPasscode()
         case "close": NSApp.terminate(nil)
         case "minimize": window.miniaturize(nil)
@@ -304,6 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var pendingUnlockUntil: Date?
     @objc func wakeUnlock() {
         showWindow()
+        if userPaused { restartServer() }
         if !ready {
             pendingUnlockUntil = Date().addingTimeInterval(120)
             PLog.log("unlock requested while disconnected; will run on connect")
@@ -336,11 +341,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         return ["\(home)/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv"]
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
+    /// Ask the server to shut down (it releases the phone's media session) and kill it if it has not within 5 s.
+    /// Never blocks unless `wait` (quitting), and then for 5 s at most.
+    func stopServer(wait: Bool = false) {
+        let old = server
+        server = nil; url = nil; ready = false; paused = false; recording = false
+        apiURL = nil; apiToken = nil; stdoutBuf = Data(); logTail = []
+        guard let p = old, p.isRunning else { return }
+        p.terminate()
+        let killIfStuck = { if p.isRunning { PLog.log("server did not stop, killing it"); kill(p.processIdentifier, SIGKILL) } }
+        if !wait { DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: killIfStuck); return }
+        let deadline = Date().addingTimeInterval(5)
+        while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        killIfStuck()
+    }
     func restartServer() {
-        quitting = true; server?.terminate(); server = nil; quitting = false
-        ready = false; paused = false; apiURL = nil; apiToken = nil; stdoutBuf = Data(); logTail = []
+        stopServer(); setUserPaused(false)
         showSplash("Starting Pane", ""); startServer()
     }
+    func setUserPaused(_ on: Bool) { userPaused = on; mirrorItem?.title = mirrorTitle; buildStatusMenu() }
+    @objc func pauseMirroring() {
+        guard !userPaused else { return }
+        if recording { NSSound.beep(); return }   // stopping now would lose the recording
+        PLog.log("mirroring paused by user")
+        setUserPaused(true); pendingUnlockUntil = nil; stopServer()
+        showSplash("Mirroring paused", "Your iPhone's camera and microphone are free to use.", action: ("resume", "Resume"))
+    }
+    @objc func toggleMirroring() { if userPaused { showWindow(); restartServer() } else { pauseMirroring() } }
     /// The bundled runtime (Contents/Resources/runtime) when present, else `uv run` in the repo (dev builds).
     func serverCommand() -> (exe: String, args: [String], env: [String: String])? {
         if let res = Bundle.main.resourceURL?.path {
@@ -369,7 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         p.environment = env
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData; if d.isEmpty { return }
-            DispatchQueue.main.async { self?.onStdout(d) }
+            DispatchQueue.main.async { if self?.server === p { self?.onStdout(d) } }
         }
         err.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData; if d.isEmpty { return }
@@ -377,11 +404,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
         p.terminationHandler = { [weak self] proc in
             DispatchQueue.main.async {
-                guard let self = self, !self.quitting else { return }
+                guard let self = self, !self.quitting, self.server === proc else { return }   // one we stopped
                 if self.crashRestarts < 3 {      // reconnect on its own: 2 s, 4 s, 8 s, then show the error
                     self.crashRestarts += 1; let wait = Double(1 << self.crashRestarts)
                     PLog.log("server exited (\(proc.terminationStatus)), restarting in \(wait)s (attempt \(self.crashRestarts))")
-                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { self.restartServer() }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { if self.server === proc { self.restartServer() } }
                     return
                 }
                 self.status("Mirror server stopped (exit \(proc.terminationStatus))",
@@ -432,7 +459,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         var req = URLRequest(url: u); req.timeoutInterval = 1
         URLSession.shared.dataTask(with: req) { [weak self] _, resp, _ in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, self.url == u else { return }
                 if (resp as? HTTPURLResponse)?.statusCode == 200 {
                     PLog.log("viewer serving, loading page"); self.ready = true
                     NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; self.window.animator().alphaValue = 0 }) { self.refreshScripts(); self.web.load(URLRequest(url: u)) }
@@ -500,6 +527,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         add(phone, "Wake & Unlock iPhone", #selector(wakeUnlock), "u"); add(phone, "Lock iPhone", #selector(lockPhone), "l")
         add(phone, "Set iPhone Passcode for Touch ID…", #selector(setPasscode), ""); add(phone, "Forget Saved Passcode", #selector(forgetPasscode), "")
         phone.addItem(.separator())
+        mirrorItem = add(phone, mirrorTitle, #selector(toggleMirroring), "p")
         add(phone, "Apps…", #selector(openApps), "k"); add(phone, "Type Text…", #selector(openComposer), "t", [.command, .option])
 
         let cap = top("Capture")
@@ -533,7 +561,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
     func buildStatusMenu() {
         let menu = NSMenu()
-        for (title, sel) in [("Show Pane", #selector(showWindow)), ("Wake & Unlock iPhone", #selector(wakeUnlock)),
+        for (title, sel) in [("Show Pane", #selector(showWindow)), (mirrorTitle, #selector(toggleMirroring)),
+                             ("Wake & Unlock iPhone", #selector(wakeUnlock)),
                              ("Lock iPhone", #selector(lockPhone)), ("Home Screen", #selector(goHome)),
                              ("Take Screenshot", #selector(takeShot)), ("Start / Stop Recording", #selector(toggleRecording))] {
             menu.addItem(withTitle: title, action: sel, keyEquivalent: "").target = self
@@ -555,7 +584,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     func windowWillClose(_ n: Notification) { NSApp.terminate(nil) }
     func applicationWillTerminate(_ n: Notification) {
         quitting = true
-        if let p = server, p.isRunning { p.terminate(); p.waitUntilExit() }
+        stopServer(wait: true)
     }
     static func isOwnPage(_ u: URL?) -> Bool {
         guard let u = u else { return true }

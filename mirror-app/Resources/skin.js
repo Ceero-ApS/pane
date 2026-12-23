@@ -97,6 +97,7 @@
   const svg = (d) => '<svg viewBox="0 0 24 24">' + d + '</svg>';
   const I = {
     wifi: '<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.2" r=".9" fill="currentColor"/>',
+    pause: '<path d="M9 6v12M15 6v12"/>',
     cam: '<path d="M4 8.5h3l1.6-2.5h6.8L17 8.5h3a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.4"/>',
     rec: '<circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="3.6" fill="currentColor"/>',
     pin: '<path d="M9 3h6l-1 6 3.5 3.5v1.5h-5.5V21h-1v-7H6.5v-1.5L10 9z" fill="currentColor"/>',
@@ -124,7 +125,7 @@
       '<div class="lights"><i id="l-close"></i><i id="l-min"></i><i id="l-zoom"></i></div>' +
       `<svg class="wifi" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round">${I.wifi}</svg>` +
       '<span class="title">iPhone</span><span class="sp"></span>' +
-      ic('t-unlock', 'lock', 'Wake & Unlock (⌘U) — then type your passcode on this keyboard') + ic('t-shot', 'cam', 'Screenshot (⇧⌘S)') + ic('t-rec', 'rec', 'Record screen') + ic('t-pin', 'pin', 'Keep on top') +
+      ic('t-unlock', 'lock', 'Wake & Unlock (⌘U) — then type your passcode on this keyboard') + ic('t-pause', 'pause', 'Pause mirroring (⌘P): frees the camera and microphone') + ic('t-shot', 'cam', 'Screenshot (⇧⌘S)') + ic('t-rec', 'rec', 'Record screen') + ic('t-pin', 'pin', 'Keep on top') +
       ic('t-rot', 'rot', 'Rotate') + ic('t-gear', 'gear', 'More') +
       '<div id="mb-menu"><div data-a="apps">Apps…  ⌘K</div><div data-a="type">Type Text…  ⌥⌘T</div><div data-a="bar">Customize Bottom Bar…</div><hr>' +
       '<div data-a="sound">Toggle Sound</div><div data-a="style">Toggle Light / Dark</div>' +
@@ -239,6 +240,7 @@
   on('l-close', () => native('close')); on('l-min', () => native('minimize')); on('l-zoom', () => native('size', { to: 'fit' }));
   on('t-shot', api.shot); on('t-unlock', () => native('unlock'));
   on('t-rec', () => toggleRecord());
+  on('t-pause', () => native('pauseMirror'));
   on('t-pin', () => { const b = root.querySelector('#t-pin'); b.classList.toggle('pinned'); native('pin', { on: b.classList.contains('pinned') }); });
   if (prefs.pinned) { api.setPinned(true); }
   on('t-rot', () => click('rotate-right'));

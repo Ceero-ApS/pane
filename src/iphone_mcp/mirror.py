@@ -13,6 +13,7 @@ import argparse
 import asyncio
 import logging
 import os
+import signal
 import socket
 import sys
 
@@ -276,11 +277,20 @@ async def _exit_with_parent() -> None:
             pass
 
 
+def _stop_on_signals(task: asyncio.Task) -> None:
+    """SIGTERM/SIGINT end ``run``. ``serve()`` takes these handlers over while it runs, so call again after it."""
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, task.cancel)
+
+
 async def run(port: int, udid: str | None, retry_seconds: float, transport: str = "auto",
               motion_idr: bool = False) -> None:
     port = port or free_port()  # 0 = pick a free one (a fixed port may belong to another app)
     watcher = asyncio.create_task(_exit_with_parent())  # noqa: F841 (kept alive for the process lifetime)
     first = True
+    me = asyncio.current_task()
+    _stop_on_signals(me)
     while True:
         try:
             state("looking")
@@ -308,7 +318,11 @@ async def run(port: int, udid: str | None, retry_seconds: float, transport: str 
                 lock_task = asyncio.create_task(_watch_lock(rsd))
                 try:
                     await server.serve()
+                    # serve() returns for two reasons: the device went away (reconnect) or we were told to stop.
+                    if not server._device_disconnected.is_set():
+                        return
                 finally:
+                    _stop_on_signals(me)
                     lock_task.cancel()
                     await pane_api.close()
         except asyncio.CancelledError:
@@ -336,7 +350,7 @@ def main() -> None:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     try:
         asyncio.run(run(args.port, args.udid, args.retry_seconds, args.transport, args.motion_idr))
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, asyncio.CancelledError):
         pass
 
 
