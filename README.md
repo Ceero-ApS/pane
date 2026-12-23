@@ -108,6 +108,7 @@ and ship a DMG. None of that has been done or tested.
 - **Apps (Cmd+K):** search every installed app, Enter launches, the star pins it (pins come first and appear in the menu-bar item's *Open App* submenu). Backed by a loopback API with a per-session token; see `PaneApi` in `mirror.py`.
 - **Type Text (Opt+Cmd+T):** a native Mac text box (accents, emoji, input methods). Send pastes into the phone via its clipboard, so it replaces the phone's clipboard.
 - **Capture:** screenshot to Desktop (Shift+Cmd+S) or clipboard (Shift+Cmd+C); MP4 recording (Shift+Cmd+R) saved to `~/Movies/Pane` and revealed in Finder.
+- **Pause Mirroring (⌘P):** toolbar, Phone menu or menu-bar item. Stops the server so the phone's camera and microphone are free; Resume reconnects.
 - **Window:** Keep on Top, Pause When Minimized (drops the stream, resumes on restore), Hide Preview, customizable bottom bar (View > Customize Bottom Bar).
 - **Reconnect:** the server restarts itself (2 s, 4 s, 8 s) after a crash and after the Mac wakes from sleep.
 - **Not possible:** a bandwidth or recording-quality setting. The phone's encoder has no such knob in the screen-stream service.

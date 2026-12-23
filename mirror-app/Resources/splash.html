@@ -23,7 +23,7 @@
   #act{display:none;margin:22px auto 0;padding:8px 18px;border:0;border-radius:999px;font:inherit;font-weight:600;color:#fff;
     background:#4c5bff;box-shadow:0 4px 14px rgba(76,91,255,.45);cursor:pointer}
   #act:active{transform:scale(.97)}
-  body.err #bar{opacity:0} body.err #title{color:#ffd7d7}
+  body.err #bar,body.idle #bar{opacity:0} body.err #title{color:#ffd7d7}
   body.act #act{display:block}
   @keyframes in{to{opacity:1;transform:none}} @keyframes slide{from{transform:translateX(-120%)}to{transform:translateX(320%)}}
   @keyframes breathe{50%{transform:scale(1.035)}}
@@ -43,6 +43,7 @@
   // setState(title, detail, {error, action:{id,label}})
   window.setState=(t,d,o)=>{o=o||{};$('title').textContent=t;$('detail').textContent=d||'';
     document.body.classList.toggle('err',!!o.error);
+    document.body.classList.toggle('idle',!!o.action&&o.action.id==='resume');
     document.body.classList.toggle('act',!!o.action); if(o.action){$('act').textContent=o.action.label;actId=o.action.id}};
   $('act').onclick=()=>{try{webkit.messageHandlers.win.postMessage({cmd:'splashAction',id:actId})}catch(e){}};
 </script>
