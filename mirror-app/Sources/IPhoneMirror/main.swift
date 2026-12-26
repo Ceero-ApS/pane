@@ -15,6 +15,7 @@ final class MirrorWindow: NSWindow {
 /// Timestamped log at ~/Library/Logs/Pane/pane.log (the first thing to attach to a bug report).
 enum PLog {
     static let t0 = Date()
+    static let stamp = ISO8601DateFormatter()   // building one per line costs more than the write
     static let url: URL = {
         let d = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Pane")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -26,7 +27,7 @@ enum PLog {
         return u
     }()
     static func log(_ s: String) {
-        let line = String(format: "[%@ +%.2fs] %@\n", ISO8601DateFormatter().string(from: Date()), Date().timeIntervalSince(t0), s)
+        let line = String(format: "[%@ +%.2fs] %@\n", stamp.string(from: Date()), Date().timeIntervalSince(t0), s)
         if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
         else { try? Data(line.utf8).write(to: url) }
     }
@@ -51,7 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var onTop = UserDefaults.standard.bool(forKey: "pane.onTop")
     var pauseOnMinimize = UserDefaults.standard.object(forKey: "pane.pause") as? Bool ?? true
     var recording = false, paused = false, crashRestarts = 0
+    var missing = false         // "iPhone not found" is up: keep it still while discovery retries behind it
     var onTopItem: NSMenuItem?, pauseItem: NSMenuItem?
+    var hiddenPause: DispatchWorkItem?
+    var pendingJS: String?      // menu action asked for while paused: run it once the viewer is back
     var userPaused = false      // Pause Mirroring: no server at all, so the phone's camera and microphone are free
     var mirrorItem: NSMenuItem?
     var mirrorTitle: String { userPaused ? "Resume Mirroring" : "Pause Mirroring" }
@@ -127,10 +131,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         guard m.frameInfo.isMainFrame, Self.isOwnPage(m.frameInfo.request.url) else { PLog.log("blocked message from \(m.frameInfo.request.url?.host ?? "?")"); return }
         switch cmd {
         case "ready": PLog.log("page ready, reveal"); crashRestarts = 0; reveal(); pushLock()
+            if let code = pendingJS { pendingJS = nil; js(code) }
             if let t = pendingUnlockUntil { pendingUnlockUntil = nil
                 if t > Date() { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.wakeUnlock() } } }
         case "splashAction":
             switch d["id"] as? String {
+            case "unpause": resume()
             case "settings": NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork")!)
             case "retry", "resume": restartServer()
             default: break
@@ -205,7 +211,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     /// Pausing drops the stream (the phone stops encoding, the Mac stops decoding); resuming reloads the viewer.
     func pause() {
         guard pauseOnMinimize, ready, !paused, !recording else { return }
-        paused = true; PLog.log("pause"); web.loadHTMLString("<body style='background:transparent'></body>", baseURL: nil)
+        paused = true; PLog.log("pause")
+        // A visible placeholder: a fully transparent window could not be found again, let alone clicked.
+        showSplash("Paused while hidden", "", action: ("unpause", "Resume"), still: true)
     }
     func resume() {
         guard paused else { return }
@@ -213,6 +221,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
     func windowDidMiniaturize(_ n: Notification) { pause() }
     func windowDidDeminiaturize(_ n: Notification) { resume() }
+    func windowDidBecomeKey(_ n: Notification) { resume() }
+    /// Covered, on another Space, or the display is off: nobody sees the frames, so stop decoding them.
+    /// The delay keeps a quick app switch from dropping the stream.
+    func windowDidChangeOcclusionState(_ n: Notification) {
+        hiddenPause?.cancel(); hiddenPause = nil
+        if window.occlusionState.contains(.visible) { resume(); return }
+        let work = DispatchWorkItem { [weak self] in self?.pauseIfSilent() }
+        hiddenPause = work; DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: work)
+    }
+    /// Someone may be listening to the phone while the window is covered: leave the stream up then.
+    func pauseIfSilent() {
+        web.evaluateJavaScript("typeof audioCtx !== 'undefined' && !!audioCtx && audioCtx.state === 'running'") { [weak self] on, _ in
+            guard let self = self, !self.window.occlusionState.contains(.visible), on as? Bool != true else { return }
+            self.pause()
+        }
+    }
 
     func stopRecording() {
         guard let u = url else { return }
@@ -284,7 +308,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let guarded = "if (location.protocol === 'http:') {\n" + js + "\n}"
         ucc.addUserScript(WKUserScript(source: guarded, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     }
-    func js(_ code: String) { web.evaluateJavaScript("window.__mirror && __mirror.\(code)", completionHandler: nil) }
+    func js(_ code: String) {
+        if paused { pendingJS = code; showWindow(); return }
+        web.evaluateJavaScript("window.__mirror && __mirror.\(code)", completionHandler: nil)
+    }
     @objc func goHome() { js("home()") }
     @objc func goSwitcher() { js("switcher()") }
     @objc func goSpotlight() { js("spotlight()") }
@@ -307,12 +334,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     /// Wake & Unlock asked for while the phone is not connected (asleep, off Wi-Fi): run it the moment the stream is up.
     var pendingUnlockUntil: Date?
     @objc func wakeUnlock() {
+        let reloading = paused
         showWindow()
         if userPaused { restartServer() }
+        if reloading { pendingUnlockUntil = Date().addingTimeInterval(120); return }   // runs on "ready"
         if !ready {
             pendingUnlockUntil = Date().addingTimeInterval(120)
             PLog.log("unlock requested while disconnected; will run on connect")
-            showSplash("Waiting for your iPhone", "Wake it with its side button or plug it in.\nPane unlocks it the moment it connects.")
+            showSplash("Waiting for your iPhone", "Wake it with its side button or plug it in.\nPane unlocks it the moment it connects.", still: true)
             return
         }
         guard Passcode.isSaved, let viewer = url else { js("unlock()"); return }
@@ -345,8 +374,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     /// Never blocks unless `wait` (quitting), and then for 5 s at most.
     func stopServer(wait: Bool = false) {
         let old = server
-        server = nil; url = nil; ready = false; paused = false; recording = false
-        apiURL = nil; apiToken = nil; stdoutBuf = Data(); logTail = []
+        server = nil; url = nil; ready = false; paused = false; recording = false; pendingJS = nil
+        apiURL = nil; apiToken = nil; stdoutBuf = Data(); logTail = []; missing = false
         guard let p = old, p.isRunning else { return }
         p.terminate()
         let killIfStuck = { if p.isRunning { PLog.log("server did not stop, killing it"); kill(p.processIdentifier, SIGKILL) } }
@@ -365,7 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         if recording { NSSound.beep(); return }   // stopping now would lose the recording
         PLog.log("mirroring paused by user")
         setUserPaused(true); pendingUnlockUntil = nil; stopServer()
-        showSplash("Mirroring paused", "Your iPhone's camera and microphone are free to use.", action: ("resume", "Resume"))
+        showSplash("Mirroring paused", "Your iPhone's camera and microphone are free to use.", action: ("resume", "Resume"), still: true)
     }
     @objc func toggleMirroring() { if userPaused { showWindow(); restartServer() } else { pauseMirroring() } }
     /// The bundled runtime (Contents/Resources/runtime) when present, else `uv run` in the repo (dev builds).
@@ -395,11 +424,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         env["PANE_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)   // the server exits if Pane is killed
         p.environment = env
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let d = h.availableData; if d.isEmpty { return }
+            let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil; return }   // EOF: left installed it spins a core
             DispatchQueue.main.async { if self?.server === p { self?.onStdout(d) } }
         }
         err.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let d = h.availableData; if d.isEmpty { return }
+            let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil; return }
             DispatchQueue.main.async { self?.onLog(d) }
         }
         p.terminationHandler = { [weak self] proc in
@@ -438,15 +467,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         PLog.log("state \(s)")
         if ready { return }
         let parts = s.split(separator: " ", maxSplits: 1).map(String.init)
+        let usb = parts.count > 1 && parts[1] == "usb"
         switch parts[0] {
-        case "looking": showSplash("Looking for your iPhone", "")
-        case "connecting": showSplash(parts.count > 1 && parts[1] == "usb" ? "Connecting over USB" : "Connecting over Wi-Fi", "")
+        case "looking": if !missing { showSplash("Looking for your iPhone", "") }
+        case "connecting": if !missing || usb { showSplash(usb ? "Connecting over USB" : "Connecting over Wi-Fi", "") }
         case "local-network-blocked":
             showSplash("Allow Pane on your network",
                        "macOS has to let Pane find your iPhone over Wi-Fi.\nIn Privacy & Security choose Local Network, then turn Pane on.\nAlready on? Quit Pane and open it again.",
-                       action: ("settings", "Open Privacy Settings"))
+                       action: ("settings", "Open Privacy Settings"), still: true)
         case "no-device":
-            showSplash("iPhone not found", "It is asleep or off this Wi-Fi. Press its side button once, or plug it in.\nPane keeps looking and connects by itself.")
+            missing = true
+            showSplash("iPhone not found", "It is asleep or off this Wi-Fi. Press its side button once, or plug it in.\nPane keeps looking and connects by itself.", still: true)
         default: break
         }
     }
@@ -461,7 +492,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             DispatchQueue.main.async {
                 guard let self = self, self.url == u else { return }
                 if (resp as? HTTPURLResponse)?.statusCode == 200 {
-                    PLog.log("viewer serving, loading page"); self.ready = true
+                    PLog.log("viewer serving, loading page"); self.ready = true; self.missing = false
                     NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; self.window.animator().alphaValue = 0 }) { self.refreshScripts(); self.web.load(URLRequest(url: u)) }
                 } else if attempts > 0 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.waitUntilServing(u, attempts: attempts - 1) }
@@ -477,12 +508,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         showSplash(title, detail, error: true, action: ("retry", "Try Again"))
     }
     /// The phone-shaped splash: loaded once, then updated in place so state changes never flash.
-    func showSplash(_ title: String, _ detail: String, error: Bool = false, action: (id: String, label: String)? = nil) {
+    func showSplash(_ title: String, _ detail: String, error: Bool = false, action: (id: String, label: String)? = nil, still: Bool = false) {
         func q(_ s: String) -> String { // JS string literal
             let d = try? JSONSerialization.data(withJSONObject: [s]); return String(decoding: d ?? Data("[\"\"]".utf8), as: UTF8.self).dropFirst().dropLast().description
         }
         let act = action.map { "{id:\(q($0.id)),label:\(q($0.label))}" } ?? "null"
-        let call = "setState(\(q(title)),\(q(detail)),{error:\(error),action:\(act)})"
+        let call = "setState(\(q(title)),\(q(detail)),{error:\(error),action:\(act),still:\(still)})"
         if splashLoaded && web.url?.scheme != "http" { web.evaluateJavaScript(call, completionHandler: nil); reveal(); return }
         pendingSplash = call; splashLoaded = false
         var html = resource("splash", "html")
@@ -541,7 +572,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         add(view, "Smaller", #selector(sizeSmaller), "-"); add(view, "Actual Size", #selector(sizeActual), "0"); add(view, "Larger", #selector(sizeLarger), "=")
         view.addItem(.separator())
         onTopItem = add(view, "Keep on Top", #selector(toggleOnTop), "p", [.command, .shift]); onTopItem?.state = onTop ? .on : .off
-        pauseItem = add(view, "Pause When Minimized", #selector(togglePause)); pauseItem?.state = pauseOnMinimize ? .on : .off
+        pauseItem = add(view, "Pause When Not Visible", #selector(togglePause)); pauseItem?.state = pauseOnMinimize ? .on : .off
         add(view, "Hide Preview", #selector(hidePreview), "h", [.command, .option])
         view.addItem(.separator())
         add(view, "Customize Bottom Bar…", #selector(customizeBar))
