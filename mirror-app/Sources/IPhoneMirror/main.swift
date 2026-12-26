@@ -208,16 +208,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     @objc func toggleOnTop() { setOnTop(!onTop) }
     @objc func togglePause() { pauseOnMinimize.toggle(); defaults.set(pauseOnMinimize, forKey: "pane.pause"); pauseItem?.state = pauseOnMinimize ? .on : .off; if !pauseOnMinimize { resume() } }
     @objc func hidePreview() { window.orderOut(nil); pause() }
-    /// Pausing drops the stream (the phone stops encoding, the Mac stops decoding); resuming reloads the viewer.
+    /// Pausing stops the server: left running it keeps receiving the phone's video and audio with nobody watching.
     func pause() {
         guard pauseOnMinimize, ready, !paused, !recording else { return }
-        paused = true; PLog.log("pause")
+        PLog.log("pause"); stopServer(); paused = true
         // A visible placeholder: a fully transparent window could not be found again, let alone clicked.
         showSplash("Paused while hidden", "", action: ("unpause", "Resume"), still: true)
     }
     func resume() {
         guard paused else { return }
-        paused = false; PLog.log("resume"); reload()
+        paused = false; PLog.log("resume"); showSplash("Starting Pane", ""); startServer()
     }
     func windowDidMiniaturize(_ n: Notification) { pause() }
     func windowDidDeminiaturize(_ n: Notification) { resume() }
@@ -309,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         ucc.addUserScript(WKUserScript(source: guarded, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     }
     func js(_ code: String) {
-        if paused { pendingJS = code; showWindow(); return }
+        if paused || (!ready && server != nil) { pendingJS = code; if paused { showWindow() }; return }   // runs on "ready"
         web.evaluateJavaScript("window.__mirror && __mirror.\(code)", completionHandler: nil)
     }
     @objc func goHome() { js("home()") }
