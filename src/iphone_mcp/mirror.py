@@ -197,6 +197,17 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+_MAX_RETRY_SECONDS = 15.0
+
+
+def retry_delay(misses: int, base: float) -> float:
+    """Seconds to wait after ``misses`` failed sessions in a row: 0.7 first (the Local Network grant usually
+    lands within a second), then doubling, so an absent phone does not keep discovery running all day."""
+    if misses <= 1:
+        return 0.7
+    return min(base * 2 ** min(misses - 2, 8), max(base, _MAX_RETRY_SECONDS))
+
+
 def state(name: str, detail: str = "") -> None:
     """Machine-readable progress for the native window's splash (one ``MIRROR_STATE=`` line per change)."""
     print(f"MIRROR_STATE={name}" + (f" {detail}" if detail else ""), flush=True)
@@ -288,7 +299,7 @@ async def run(port: int, udid: str | None, retry_seconds: float, transport: str 
               motion_idr: bool = False) -> None:
     port = port or free_port()  # 0 = pick a free one (a fixed port may belong to another app)
     watcher = asyncio.create_task(_exit_with_parent())  # noqa: F841 (kept alive for the process lifetime)
-    first = True
+    misses = 0
     me = asyncio.current_task()
     _stop_on_signals(me)
     while True:
@@ -297,6 +308,7 @@ async def run(port: int, udid: str | None, retry_seconds: float, transport: str 
             tunnel, used = await pick_tunnel(udid, transport)
             async with tunnel as rsd:
                 log.info("tunnel up over %s", used)
+                misses = 0
                 server = MirrorServer(
                     rsd,
                     bind="127.0.0.1",
@@ -328,12 +340,11 @@ async def run(port: int, udid: str | None, retry_seconds: float, transport: str 
         except asyncio.CancelledError:
             raise
         except Exception as e:  # device unplugged, locked at boot, tunnel dropped...
-            log.warning("mirror session ended: %r; retrying in %.0fs", e, retry_seconds)
+            log.warning("mirror session ended: %r; retrying", e)
             if "DeviceNotFound" in type(e).__name__ or "did not answer" in str(e):
                 state("no-device")
-        # Retry fast the first time (the Local Network grant usually lands within a second), then back off.
-        await asyncio.sleep(0.7 if first else retry_seconds)
-        first = False
+        misses += 1
+        await asyncio.sleep(retry_delay(misses, retry_seconds))
 
 
 def main() -> None:

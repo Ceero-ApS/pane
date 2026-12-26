@@ -43,5 +43,14 @@ class ParentWatch(unittest.TestCase):
             asyncio.run(asyncio.wait_for(mirror._exit_with_parent(), 1))
 
 
+class RetryBackoff(unittest.TestCase):
+    def test_fast_first_then_doubles_to_cap(self):
+        self.assertEqual([mirror.retry_delay(n, 2.0) for n in range(1, 7)], [0.7, 2.0, 4.0, 8.0, 15.0, 15.0])
+
+    def test_long_outage_and_slow_base(self):
+        self.assertEqual(mirror.retry_delay(100_000, 2.0), 15.0)
+        self.assertEqual(mirror.retry_delay(9, 30.0), 30.0)
+
+
 if __name__ == "__main__":
     unittest.main()
