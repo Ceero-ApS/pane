@@ -1,4 +1,4 @@
-"""stdio MCP server: Claude sees and drives a real, USB-attached iPhone.
+"""stdio MCP server: Claude sees and drives a real iPhone, over USB or else Wi-Fi.
 
 Coordinates for tap/swipe are pixels of the image returned by `screenshot` (portrait, origin
 top-left). Set IPHONE_MCP_READONLY=1 to expose screenshots only, IPHONE_MCP_UDID to pick a device.
