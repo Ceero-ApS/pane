@@ -29,6 +29,8 @@ from pymobiledevice3.remote.core_device.hid_service import (
 from pymobiledevice3.remote.core_device.screen_capture_service import ScreenCaptureService
 from pymobiledevice3.remote.userspace_tunnel import UserspaceRsdTunnel
 
+from .mirror import usb_iphone
+
 log = logging.getLogger("iphone_mcp.engine")
 T = TypeVar("T")
 
@@ -72,7 +74,9 @@ class Device:
     async def _open(self) -> None:
         stack = AsyncExitStack()
         try:
-            self._rsd = await stack.enter_async_context(UserspaceRsdTunnel(serial=self.udid))
+            serial = await usb_iphone(self.udid)  # never an iPad; no iPhone on the cable means Wi-Fi
+            self._rsd = await stack.enter_async_context(
+                UserspaceRsdTunnel(serial=serial or self.udid, remotepairing=serial is None))
             self._capture = await stack.enter_async_context(ScreenCaptureService(self._rsd))
             self._hid = await stack.enter_async_context(IndigoHIDService(self._rsd))
             self._apps = await stack.enter_async_context(AppServiceService(self._rsd))

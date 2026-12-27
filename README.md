@@ -7,12 +7,12 @@
 Brand assets (icon SVG, 1024 px PNG, `.icns`, wordmark, menu-bar template glyph) are in `brand/`. Pane also adds a menu-bar item (Show, Wake & Unlock, Lock, Home, Screenshot, Quit).
 
 
-MCP server that lets Claude see and drive a real iPhone (USB, iOS 27) through Apple's CoreDevice services,
+MCP server that lets Claude see and drive a real iPhone (USB or Wi-Fi, iOS 27) through Apple's CoreDevice services,
 via pymobiledevice3. No app on the phone, no root (userspace tunnel), no WebDriverAgent.
 
 ## Prerequisites
 - Apple-silicon Mac with Xcode 27.3+, `uv`
-- iPhone: Developer Mode on, USB cable, unlocked, trusted
+- iPhone: Developer Mode on, unlocked, trusted. An iPhone on the cable is used first, else Wi-Fi (see *Wi-Fi mirroring* for pairing); an iPad is never used
 - Once: mount the developer disk image (needs the cable):
   `uvx --from "pymobiledevice3>=11.81" pymobiledevice3 mounter auto-mount --replace`
 
@@ -33,7 +33,7 @@ screenshot ~450 ms warm (790 ms cold incl. tunnel) | tap/home/launch ~50 ms | sw
 
 ## Known gaps
 Portrait only (HID coordinates are in the panel's native orientation; landscape untested). Typing = printable ASCII.
-Wi-Fi-only untested. Mcp pinned <2 (FastMCP API). Anything the phone shows is visible to the model: use a test device/account.
+Mcp pinned <2 (FastMCP API). Anything the phone shows is visible to the model: use a test device/account.
 Tests: `tests/smoke.py` (engine, latency), `tests/mcp_e2e.py` (stdio protocol + Spotlight typing).
 
 ## Live mirror window (Phase 2)
