@@ -54,18 +54,15 @@ open "mirror-app/build/Pane.app"
 
 ## Wi-Fi mirroring
 
-`iphone-mirror` (and the Mirror app) pick the transport themselves: USB when a cable is attached, otherwise
-Wi-Fi through a RemotePairing tunnel found over bonjour. Force one with `--transport usb|wifi` or
+`iphone-mirror` (and Pane) pick the transport themselves: USB when an iPhone is on the cable, otherwise Wi-Fi
+through a RemotePairing tunnel found over bonjour. An iPad on USB is ignored. To never mirror over the cable, tick
+**Phone ▸ Connect over Wi-Fi Only** (also in the menu-bar menu), or use `--transport usb|wifi` /
 `IPHONE_MIRROR_TRANSPORT`. The log line `tunnel up over usb|wifi` says which one is in use.
 
-One-time setup, with the phone unlocked and reachable (a USB cable is the surest way):
-
-```bash
-.venv/bin/pymobiledevice3 lockdown remotepairing --pair
-```
-
-This is promptless (no Trust dialog) and writes `~/.pymobiledevice3/remote_<UDID>.plist`. The Mac and phone must
-then be on the same Wi-Fi network. Tested: Wi-Fi-only tunnel, 1320x2868 stream, buttons and wake/unlock.
+Pairing: plug the iPhone in once, unlocked, with Pane open. Pane makes or renews the Wi-Fi pairing by itself
+(no Trust dialog, `~/.pymobiledevice3/remote_<UDID>.plist`), also in Wi-Fi Only mode. The record stores this Mac's
+identity (`host_identifier`): pymobiledevice3 otherwise derives it from the hostname, which macOS changes with the
+network, and the phone then rejects the pairing. Mac and phone must be on the same Wi-Fi network.
 
 Wake & Unlock swipes up twice: the stream shows no frame when the display turns off, so a sleeping phone looks lit
 and the first swipe only wakes it.
