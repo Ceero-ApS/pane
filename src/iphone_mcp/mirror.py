@@ -20,8 +20,11 @@ import sys
 import contextlib
 import json
 import hmac
+import plistlib
 import secrets
 
+from pymobiledevice3.exceptions import RemotePairingCompletedError
+from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.remote.core_device.hid_service import (
     DIGITIZER_EDGE_BOTTOM,
     DIGITIZER_EDGE_LEFT,
@@ -34,6 +37,7 @@ from pymobiledevice3.remote.core_device.hid_service import (
 )
 from pymobiledevice3.remote.core_device.app_service import AppServiceService
 from pymobiledevice3.remote.core_device.screen_stream import ScreenStreamServer
+from pymobiledevice3.remote.tunnel_service import RemotePairingLockdownService
 from pymobiledevice3.remote.userspace_tunnel import UserspaceRsdTunnel
 from pymobiledevice3.usbmux import list_devices
 
@@ -228,21 +232,71 @@ def multicast_blocked() -> bool:
         return e.errno in (65, 1, 13)  # EHOSTUNREACH / EPERM / EACCES
 
 
-async def pick_tunnel(udid: str | None, transport: str) -> tuple[UserspaceRsdTunnel, str]:
-    """USB when the cable is in, else Wi-Fi (RemotePairing over bonjour). ``transport`` forces one.
-
-    Wi-Fi needs a RemotePairing record, made once over a trusted link with
-    ``pymobiledevice3 lockdown remotepairing --pair`` (promptless, no dialog on the phone).
-    """
-    if transport == "auto":
+async def usb_iphone(udid: str | None) -> str | None:
+    """Serial of the iPhone on the cable (``udid`` if given), or None. An iPad on USB is not ours to use."""
+    try:
+        devices = [d for d in await list_devices() if d.is_usb]
+    except Exception:  # usbmuxd unreachable: let the Wi-Fi path try
+        return None
+    for d in devices:
+        if udid is not None:
+            if d.matches_udid(udid):
+                return d.serial
+            continue
         try:
-            usb = [d for d in await list_devices() if d.is_usb and udid in (None, d.serial)]
-        except Exception:  # usbmuxd unreachable: let the Wi-Fi path try
-            usb = []
-        transport = "usb" if usb else "wifi"
-    if transport == "usb":
+            async with asyncio.timeout(5):
+                lockdown = await create_using_usbmux(serial=d.serial, autopair=False)
+                try:
+                    if (lockdown.product_type or "").startswith("iPhone"):
+                        return d.serial
+                finally:
+                    await lockdown.close()
+        except Exception as e:
+            log.warning("could not identify a USB device, skipping it: %r", e)
+    return None
+
+
+async def refresh_wifi_pairing(serial: str) -> None:
+    """While the iPhone is on the cable, make sure it will accept us over Wi-Fi later (no dialog on the phone).
+
+    pymobiledevice3 identifies this Mac by a hash of its hostname, which macOS changes with the network, and the
+    phone then rejects the pairing. Storing the identity in the record (``host_identifier``) keeps it fixed.
+    """
+    try:
+        async with asyncio.timeout(10):
+            lockdown = await create_using_usbmux(serial=serial, autopair=False)
+            try:
+                service = await RemotePairingLockdownService.create(lockdown)
+                try:
+                    with contextlib.suppress(RemotePairingCompletedError):  # raised after a new pairing is saved
+                        await service.connect(autopair=True)
+                    record = service.pair_record
+                    if record is not None and record.get("host_identifier") != service.identifier:
+                        record["host_identifier"] = service.identifier
+                        service.pair_record_path.write_bytes(plistlib.dumps(record))
+                        log.info("Wi-Fi pairing saved")
+                finally:
+                    await service.close()
+            finally:
+                await lockdown.close()
+    except Exception as e:  # never in the way of mirroring
+        log.warning("could not refresh the Wi-Fi pairing: %r", e)
+
+
+async def pick_tunnel(udid: str | None, transport: str) -> tuple[UserspaceRsdTunnel, str]:
+    """USB when an iPhone is on the cable, else Wi-Fi (RemotePairing over bonjour). ``transport`` forces one.
+
+    Wi-Fi needs a RemotePairing record; ``refresh_wifi_pairing`` makes it whenever the iPhone is plugged in.
+    """
+    serial = await usb_iphone(udid)
+    if serial is not None:
+        await refresh_wifi_pairing(serial)
+    if transport == "usb" and serial is None:
+        state("no-device")
+        raise RuntimeError("no iPhone on USB")
+    if transport != "wifi" and serial is not None:
         state("connecting", "usb")
-        return UserspaceRsdTunnel(serial=udid), "usb"
+        return UserspaceRsdTunnel(serial=serial), "usb"
     if multicast_blocked():
         state("local-network-blocked")
         raise RuntimeError("Local Network access not granted to this app yet")

@@ -58,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var pendingJS: String?      // menu action asked for while paused: run it once the viewer is back
     var userPaused = false      // Pause Mirroring: no server at all, so the phone's camera and microphone are free
     var mirrorItem: NSMenuItem?
+    var wifiOnly = UserDefaults.standard.bool(forKey: "pane.wifiOnly")   // never mirror over the cable
+    var wifiItem: NSMenuItem?
     var mirrorTitle: String { userPaused ? "Resume Mirroring" : "Pause Mirroring" }
     let defaults = UserDefaults.standard
 
@@ -396,6 +398,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         setUserPaused(true); pendingUnlockUntil = nil; stopServer()
         showSplash("Mirroring paused", "Your iPhone's camera and microphone are free to use.", action: ("resume", "Resume"), still: true)
     }
+    @objc func toggleWifiOnly() {
+        if recording { NSSound.beep(); return }   // reconnecting now would lose the recording
+        wifiOnly.toggle(); defaults.set(wifiOnly, forKey: "pane.wifiOnly")
+        wifiItem?.state = wifiOnly ? .on : .off; buildStatusMenu()
+        PLog.log("wifi only \(wifiOnly)")
+        if !userPaused && !paused { restartServer() }   // paused: the next start picks it up
+    }
     @objc func toggleMirroring() { if userPaused { showWindow(); restartServer() } else { pauseMirroring() } }
     /// The bundled runtime (Contents/Resources/runtime) when present, else `uv run` in the repo (dev builds).
     func serverCommand() -> (exe: String, args: [String], env: [String: String])? {
@@ -422,6 +431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         p.standardOutput = out; p.standardError = err
         var env = ProcessInfo.processInfo.environment.merging(cmd.env) { _, new in new }
         env["PANE_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)   // the server exits if Pane is killed
+        if wifiOnly { env["IPHONE_MIRROR_TRANSPORT"] = "wifi" }
         p.environment = env
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil; return }   // EOF: left installed it spins a core
@@ -477,7 +487,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                        action: ("settings", "Open Privacy Settings"), still: true)
         case "no-device":
             missing = true
-            showSplash("iPhone not found", "It is asleep or off this Wi-Fi. Press its side button once, or plug it in.\nPane keeps looking and connects by itself.", still: true)
+            showSplash("iPhone not found", "It is asleep or off this Wi-Fi. Press its side button once.\nStill nothing? Plug it in for a moment: that renews its Wi-Fi pairing.", still: true)
         default: break
         }
     }
@@ -559,6 +569,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         add(phone, "Set iPhone Passcode for Touch ID…", #selector(setPasscode), ""); add(phone, "Forget Saved Passcode", #selector(forgetPasscode), "")
         phone.addItem(.separator())
         mirrorItem = add(phone, mirrorTitle, #selector(toggleMirroring), "p")
+        wifiItem = add(phone, "Connect over Wi-Fi Only", #selector(toggleWifiOnly)); wifiItem?.state = wifiOnly ? .on : .off
         add(phone, "Apps…", #selector(openApps), "k"); add(phone, "Type Text…", #selector(openComposer), "t", [.command, .option])
 
         let cap = top("Capture")
@@ -598,6 +609,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                              ("Take Screenshot", #selector(takeShot)), ("Start / Stop Recording", #selector(toggleRecording))] {
             menu.addItem(withTitle: title, action: sel, keyEquivalent: "").target = self
         }
+        let wifi = menu.addItem(withTitle: "Connect over Wi-Fi Only", action: #selector(toggleWifiOnly), keyEquivalent: "")
+        wifi.target = self; wifi.state = wifiOnly ? .on : .off
         let pins = defaults.array(forKey: "pane.pins") as? [[String: String]] ?? []
         menu.addItem(.separator())
         let apps = NSMenuItem(title: "Open App", action: nil, keyEquivalent: ""); let sub = NSMenu()
